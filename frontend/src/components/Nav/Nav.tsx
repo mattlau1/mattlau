@@ -99,11 +99,6 @@ function Nav() {
                       setDropdownOpen={setAppDropdownOpen}
                       text="Link Shortener"
                     />
-                    <DropdownLink
-                      path="/host"
-                      setDropdownOpen={setAppDropdownOpen}
-                      text="File Hosting"
-                    />
                   </div>
                 </div>
               )}
@@ -248,11 +243,6 @@ function Nav() {
                         path="/shorten"
                         setDropdownOpen={setAppDropdownOpen}
                         text="Link Shortener"
-                      />
-                      <DropdownLink
-                        path="/host"
-                        setDropdownOpen={setAppDropdownOpen}
-                        text="File Hosting"
                       />
                     </div>
                   </div>

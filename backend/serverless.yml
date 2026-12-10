@@ -4,7 +4,7 @@ provider:
   runtime: nodejs18.x
   stage: dev
   region: ap-southeast-2
-  memorySize: 128
+  memorySize: 256
 functions:
   app:
     handler: src/app.handler
