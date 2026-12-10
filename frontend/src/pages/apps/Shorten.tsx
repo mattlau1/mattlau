@@ -59,23 +59,29 @@ export const Shorten: React.FC<ShortenProps> = () => {
       )
       .then((res) => {
         const shortened: string = res.data.url;
-        console.log(shortened);
-        console.log(window.location.origin + "/" + shortened);
         setLinkText(window.location.origin + "/" + shortened);
         showClickInfoAlert(shortened);
       })
       .catch((err: AxiosError) => {
         console.log(err);
-        if (err.response) {
+        if (err.response?.status === 429) {
+          setAlertTitle("Too many links shortened");
+          setAlertDesc("Please wait a while and try again.");
+          setAlertType(AlertType.ERROR);
+        } else if (err.response?.status === 400) {
           setInvalidLinkAlert();
-          showAlert();
+        } else {
+          setAlertTitle("Something went wrong");
+          setAlertDesc("The link could not be shortened. Please try again later.");
+          setAlertType(AlertType.ERROR);
         }
+        showAlert();
       });
   };
 
   const setInvalidLinkAlert = () => {
     setAlertTitle("Invalid Link Provided");
-    setAlertDesc("The provided link is not a valid link. Please check the link and try again.");
+    setAlertDesc("The provided link is not valid or can't be shortened (links to this site aren't allowed). Please check the link and try again.");
     setAlertType(AlertType.ERROR);
   };
 

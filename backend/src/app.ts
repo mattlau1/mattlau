@@ -1,10 +1,11 @@
+// must run before other imports read process.env at module load
+import "dotenv/config";
 import express, { ErrorRequestHandler } from "express";
 import cors from "cors";
 import serverless from "serverless-http";
 import { connectDB } from "./db";
 import shortenerRoutes from "./routes/shortener";
 import redirectRoutes from "./routes/redirect";
-require("dotenv").config();
 
 const IS_LAMBDA = !!process.env.AWS_LAMBDA_FUNCTION_NAME;
 
@@ -30,11 +31,10 @@ app.use(redirectRoutes);
 app.use(
   cors({
     origin: IS_LAMBDA ? "https://www.mattlau.dev" : "http://localhost:3000",
-    credentials: true,
     optionsSuccessStatus: 200,
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: "4kb" }));
 
 app.get("/", (req, res) => {
   res.send("Welcome to the mattlau API v5.0");
@@ -42,10 +42,17 @@ app.get("/", (req, res) => {
 
 app.use(shortenerRoutes);
 
+// unknown routes: plain 404 without hitting the database
+app.use((req, res) => {
+  res.sendStatus(404);
+});
+
 const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
-  console.error(err);
   if (res.headersSent) return next(err);
-  res.sendStatus(500);
+  // client errors from body parsing (bad JSON, body too large) keep their status
+  const status = err?.status >= 400 && err?.status < 500 ? err.status : 500;
+  if (status === 500) console.error(err);
+  res.sendStatus(status);
 };
 app.use(errorHandler);
 
