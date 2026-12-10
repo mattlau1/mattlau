@@ -25,6 +25,16 @@ URI="<URI>"
 ```
 - Deploy with `serverless deploy` after configuration.
 
+# Abuse & cost protection
+- `reservedConcurrency: 5` in `serverless.yml` caps concurrent Lambdas (and MongoDB connections).
+  New AWS accounts can have a total concurrency quota of 10, which makes reserving any fail the deploy:
+  check with `aws lambda get-account-settings` (`ConcurrentExecutions` should be well above 15).
+- `/shorten` is rate limited in MongoDB (`ratelimits` collection, auto-expiring):
+  `SHORTEN_LIMIT_PER_IP_HOURLY` (default 20) and `SHORTEN_LIMIT_GLOBAL_DAILY` (default 200).
+- Links to `mattlau.dev`, the API's own host and API Gateway URLs are rejected (redirect loops).
+  Add more with `BLOCKED_HOSTS` (comma separated).
+- Request bodies are capped at 4 KB and URLs at 2048 characters; Lambda timeout is 6 s; logs expire after 14 days.
+
 # Short link redirects (Amplify)
 Short links stay at `mattlau.dev/<code>`, but must be redirected before the React app loads
 (link previewers don't run JavaScript). Apply the rules in `frontend/amplify-rewrites.json`

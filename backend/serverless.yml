@@ -4,11 +4,20 @@ provider:
   runtime: nodejs18.x
   stage: dev
   region: ap-southeast-2
+  # More memory = proportionally more CPU = faster cold starts. Lambda bills
+  # GB-seconds, so the shorter run time roughly offsets the higher rate.
   memorySize: 256
+  # Fail fast instead of billing up to the default timeout when the DB is unreachable.
+  timeout: 6
+  # CloudWatch logs are kept forever by default and billed per GB stored.
+  logRetentionInDays: 14
 functions:
   app:
     handler: src/app.handler
     environment: ${file(env.json)}
+    # Hard ceiling on concurrent instances: caps Lambda spend and MongoDB
+    # connections (5 per instance) during a request flood. Excess requests get 429.
+    reservedConcurrency: 5
     events:
       - http:
           path: /
