@@ -10,7 +10,6 @@ import ScrollbarWrapper from "./components/App/ScrollbarWrapper";
 import { About } from "./pages/info/About";
 import { Shorten } from "./pages/apps/Shorten";
 import { ShortURL } from "./pages/misc/ShortURL";
-import Host from "./pages/apps/Host";
 import { FileHosting } from "./pages/projects/FileHosting";
 import { Instacook } from "./pages/projects/Instacook";
 
@@ -44,9 +43,6 @@ function App() {
             </Route>
             <Route path="/shorten">
               <Shorten />
-            </Route>
-            <Route path="/host">
-              <Host />
             </Route>
             <Route path="/:shortURL">
               <ShortURL />

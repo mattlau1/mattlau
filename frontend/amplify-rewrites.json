@@ -1,0 +1,15 @@
+[
+  { "source": "/", "target": "/index.html", "status": "200" },
+  { "source": "/about", "target": "/index.html", "status": "200" },
+  { "source": "/shorten", "target": "/index.html", "status": "200" },
+  { "source": "/projects/<*>", "target": "/index.html", "status": "200" },
+  { "source": "/static/<*>", "target": "/static/<*>", "status": "200" },
+  { "source": "/favicon.ico", "target": "/favicon.ico", "status": "200" },
+  { "source": "/manifest.json", "target": "/manifest.json", "status": "200" },
+  { "source": "/robots.txt", "target": "/robots.txt", "status": "200" },
+  { "source": "/logo192.png", "target": "/logo192.png", "status": "200" },
+  { "source": "/logo512.png", "target": "/logo512.png", "status": "200" },
+  { "source": "/apple-touch-icon.png", "target": "/apple-touch-icon.png", "status": "200" },
+  { "source": "/<code>", "target": "https://YOUR_API_DOMAIN/r/<code>", "status": "302" },
+  { "source": "</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webp)$)([^.]+$)/>", "target": "/index.html", "status": "200" }
+]
