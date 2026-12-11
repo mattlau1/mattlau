@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { getFullURL, recordClick } from "../shortUrls";
 import { asyncHandler } from "../asyncHandler";
+import { toEmbedFriendlyURL } from "../embedHosts";
 
 const router = Router();
 
@@ -23,10 +24,13 @@ router.get(
       return;
     }
 
-    const fullURL = isCrawler(req.get("user-agent"))
-      ? await getFullURL(shortenedURL)
-      : await recordClick(shortenedURL);
+    if (isCrawler(req.get("user-agent"))) {
+      const fullURL = await getFullURL(shortenedURL);
+      res.redirect(302, fullURL ? toEmbedFriendlyURL(fullURL) : SITE_URL);
+      return;
+    }
 
+    const fullURL = await recordClick(shortenedURL);
     res.redirect(302, fullURL || SITE_URL);
   })
 );
