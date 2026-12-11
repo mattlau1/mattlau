@@ -8,7 +8,6 @@ interface Limit {
   perIp: boolean;
 }
 
-// Shared across all Lambda instances (stored in MongoDB), unlike an in-memory limiter.
 const hit = async (key: string, windowSeconds: number) => {
   const window = Math.floor(Date.now() / 1000 / windowSeconds);
   const _id = `${key}:${window}`;
@@ -25,15 +24,12 @@ const hit = async (key: string, windowSeconds: number) => {
       });
       return doc ? doc.count : 1;
     } catch (e: any) {
-      // two concurrent upserts for a new window: the loser retries as an update
       if (e?.code === 11000 && attempt === 0) continue;
       throw e;
     }
   }
 };
 
-// req.ip is API Gateway's sourceIp (serverless-http sets it as the socket
-// address). "trust proxy" is deliberately off so X-Forwarded-For can't spoof it.
 export const rateLimit =
   (...limits: Limit[]): RequestHandler =>
   async (req, res, next) => {

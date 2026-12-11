@@ -88,10 +88,6 @@ export const FileHosting = (props: Props) => {
           <h2 className="project-subheading pt-4">Links</h2>
           <hr className="my-2" />
           <ul className="ml-4 list-disc">
-            <li>
-              Live Demo: {" "}
-              <Link className="text-blue-500 hover:text-blue-700" to="/host">{window.location.origin}/host</Link> (Please message me for an account!)
-            </li>
             <li>Project Code: {" "}
               <a
                 className="text-blue-500 hover:text-blue-700"

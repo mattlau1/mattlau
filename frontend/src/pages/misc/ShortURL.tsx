@@ -5,9 +5,6 @@ interface ParamTypes {
   shortURL: string;
 }
 
-// Fallback only: short links are normally redirected before the React app loads
-// (Amplify rewrite -> backend /r/:code). If a request still lands here, hand it
-// straight to the backend, which counts the click and issues the 302.
 export const ShortURL: React.FC = () => {
   const { shortURL } = useParams<ParamTypes>();
 
