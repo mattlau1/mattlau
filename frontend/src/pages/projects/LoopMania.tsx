@@ -92,25 +92,25 @@ export const LoopMania: React.FC<LoopManiaProps> = () => {
             <li>Project Timeline {" "}
               <a
                 className="loop-colour hover:text-green-600"
-                href="http://zap.mattlau.dev/Loop%20Mania%20Project%20Timeline.pdf"
+                href="https://www.mattlau.dev/docs/loop-mania-timeline.pdf"
               >
-                http://zap.mattlau.dev/Loop%20Mania%20Project%20Timeline.pdf
+                www.mattlau.dev/docs/loop-mania-timeline.pdf
               </a>
             </li>
             <li>UML Diagram: {" "}
               <a
                 className="loop-colour hover:text-green-600"
-                href="http://zap.mattlau.dev/Loop%20Mania%20UML%20Diagram.pdf"
+                href="https://www.mattlau.dev/docs/loop-mania-uml.pdf"
               >
-                http://zap.mattlau.dev/Loop%20Mania%20UML%20Diagram.pdf
+                www.mattlau.dev/docs/loop-mania-uml.pdf
               </a>
             </li>
             <li>UI Design {" "}
               <a
                 className="loop-colour hover:text-green-600"
-                href="http://zap.mattlau.dev/Loop%20Mania%20UI%20Design.pdf"
+                href="https://www.mattlau.dev/docs/loop-mania-ui-design.pdf"
               >
-                http://zap.mattlau.dev/Loop%20Mania%20UI%20Design.pdf
+                www.mattlau.dev/docs/loop-mania-ui-design.pdf
               </a>
             </li>
           </ul>

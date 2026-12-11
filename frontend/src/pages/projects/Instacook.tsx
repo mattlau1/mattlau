@@ -106,17 +106,17 @@ export const Instacook = (props: Props) => {
             <li>Project Proposal: {" "}
               <a
                 className="hover:text-red-400 cook-colour"
-                href="http://zap.mattlau.dev/Instacook+Project+Proposal.pdf"
+                href="https://www.mattlau.dev/docs/instacook-proposal.pdf"
               >
-                http://zap.mattlau.dev/Instacook+Project+Proposal.pdf
+                www.mattlau.dev/docs/instacook-proposal.pdf
               </a>
             </li>
             <li>Project Report: {" "}
               <a
                 className="hover:text-red-400 cook-colour"
-                href="http://zap.mattlau.dev/Instacook+Project+Report.pdf"
+                href="https://www.mattlau.dev/docs/instacook-report.pdf"
               >
-                http://zap.mattlau.dev/Instacook+Project+Report.pdf
+                www.mattlau.dev/docs/instacook-report.pdf
               </a>
             </li>
           </ul>
