@@ -10,7 +10,6 @@ const envInt = (name: string, fallback: number) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-// Caps on new database writes, so a spammer can't grow the DB (or the bill).
 const shortenLimit = rateLimit(
   { name: "shorten", perIp: true, max: envInt("SHORTEN_LIMIT_PER_IP_HOURLY", 20), windowSeconds: 3600 },
   { name: "shorten", perIp: false, max: envInt("SHORTEN_LIMIT_GLOBAL_DAILY", 200), windowSeconds: 86400 }
@@ -22,8 +21,6 @@ const MAX_CODE_ATTEMPTS = 5;
 const isDuplicateKey = (e: any, field: string) =>
   e?.code === 11000 && (e.keyPattern?.[field] || e.keyValue?.[field] !== undefined);
 
-// shortens the given link and returns the short code
-// if the link was already shortened, return the existing code
 router.post(
   "/shorten",
   (req, res, next) => (isValidURL(req.body?.fullURL, req.hostname) ? next() : res.sendStatus(400)),
@@ -43,7 +40,6 @@ router.post(
         res.send({ url: entry.shortenedURL });
         return;
       } catch (e) {
-        // random code collided, or the same URL was created concurrently: try again
         if (isDuplicateKey(e, "shortenedURL") || isDuplicateKey(e, "fullURL")) continue;
         throw e;
       }
@@ -52,7 +48,6 @@ router.post(
   })
 );
 
-// gets the amount of clicks for a given short code
 router.get(
   "/clicks/:shortURL",
   asyncHandler(async (req, res) => {
