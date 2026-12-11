@@ -5,6 +5,7 @@
   {"source": "/about", "target": "/index.html", "status": "200"},
   {"source": "/shorten", "target": "/index.html", "status": "200"},
   {"source": "/projects/<*>", "target": "/index.html", "status": "200"},
+  {"source": "/docs/<*>", "target": "/docs/<*>", "status": "200"},
   {"source": "/static/<*>", "target": "/static/<*>", "status": "200"},
   {"source": "/favicon.ico", "target": "/favicon.ico", "status": "200"},
   {"source": "/manifest.json", "target": "/manifest.json", "status": "200"},

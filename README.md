@@ -20,4 +20,4 @@ Frontend & backend for my personal website!
 - Node.js 16 or later must be installed
 
 ### Beautiful Diagram
-![Infrastructure](http://zap.mattlau.dev/1670951963909/diagram.png)
+![Infrastructure](docs/infrastructure.png)
