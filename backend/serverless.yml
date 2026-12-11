@@ -7,10 +7,28 @@ provider:
   memorySize: 256
   timeout: 6
   logRetentionInDays: 14
+  environment:
+    SHORT_URLS_TABLE: !Ref ShortUrlsTable
+    RATE_LIMITS_TABLE: !Ref RateLimitsTable
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+          Resource:
+            - !GetAtt ShortUrlsTable.Arn
+            - !GetAtt RateLimitsTable.Arn
+        - Effect: Allow
+          Action:
+            - dynamodb:Query
+          Resource:
+            - !Sub "${ShortUrlsTable.Arn}/index/fullURL-index"
 functions:
   app:
     handler: src/app.handler
-    environment: ${file(env.json)}
     events:
       - http:
           path: /
@@ -20,5 +38,39 @@ functions:
           path: /{proxy+}
           method: ANY
           cors: true
+resources:
+  Resources:
+    ShortUrlsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: code
+            AttributeType: S
+          - AttributeName: fullURL
+            AttributeType: S
+        KeySchema:
+          - AttributeName: code
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: fullURL-index
+            KeySchema:
+              - AttributeName: fullURL
+                KeyType: HASH
+            Projection:
+              ProjectionType: KEYS_ONLY
+    RateLimitsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        TimeToLiveSpecification:
+          AttributeName: expiresAt
+          Enabled: true
 plugins:
   - serverless-plugin-typescript

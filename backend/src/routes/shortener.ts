@@ -1,5 +1,5 @@
 import { Router } from "express";
-import ShortUrl from "../models/ShortUrl";
+import { createShortUrl, findCodeByFullURL, generateCode, getClicks } from "../shortUrls";
 import { isValidURL } from "../isValidURL";
 import { isValidCode } from "./redirect";
 import { asyncHandler } from "../asyncHandler";
@@ -18,9 +18,6 @@ const shortenLimit = rateLimit(
 const router = Router();
 const MAX_CODE_ATTEMPTS = 5;
 
-const isDuplicateKey = (e: any, field: string) =>
-  e?.code === 11000 && (e.keyPattern?.[field] || e.keyValue?.[field] !== undefined);
-
 router.post(
   "/shorten",
   (req, res, next) => (isValidURL(req.body?.fullURL, req.hostname) ? next() : res.sendStatus(400)),
@@ -29,19 +26,16 @@ router.post(
     const fullURL: string = req.body.fullURL;
 
     for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
-      const existing = await ShortUrl.findOne({ fullURL }, { shortenedURL: 1 }).lean();
+      const existing = await findCodeByFullURL(fullURL);
       if (existing) {
-        res.send({ url: existing.shortenedURL });
+        res.send({ url: existing });
         return;
       }
 
-      try {
-        const entry = await ShortUrl.create({ fullURL });
-        res.send({ url: entry.shortenedURL });
+      const code = generateCode();
+      if (await createShortUrl(code, fullURL)) {
+        res.send({ url: code });
         return;
-      } catch (e) {
-        if (isDuplicateKey(e, "shortenedURL") || isDuplicateKey(e, "fullURL")) continue;
-        throw e;
       }
     }
     res.sendStatus(503);
@@ -55,12 +49,12 @@ router.get(
       res.sendStatus(404);
       return;
     }
-    const url = await ShortUrl.findOne({ shortenedURL: req.params.shortURL }, { clicks: 1 }).lean();
-    if (url === null) {
+    const clicks = await getClicks(req.params.shortURL);
+    if (clicks === undefined) {
       res.sendStatus(404);
       return;
     }
-    res.send({ clicks: url.clicks });
+    res.send({ clicks });
   })
 );
 

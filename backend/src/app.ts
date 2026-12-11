@@ -1,27 +1,13 @@
-import "dotenv/config";
 import express, { ErrorRequestHandler } from "express";
 import cors from "cors";
 import serverless from "serverless-http";
-import { connectDB } from "./db";
 import shortenerRoutes from "./routes/shortener";
 import redirectRoutes from "./routes/redirect";
 
 const IS_LAMBDA = !!process.env.AWS_LAMBDA_FUNCTION_NAME;
 
-if (!process.env.URI) {
-  console.error("Missing Environment Variable: URI");
-  process.exit(1);
-}
-const DB_URI = process.env.URI;
-connectDB(DB_URI);
-
 const app = express();
 app.disable("x-powered-by");
-
-app.use((req, res, next) => {
-  connectDB(DB_URI);
-  next();
-});
 
 app.use(redirectRoutes);
 
