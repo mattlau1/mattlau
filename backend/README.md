@@ -26,9 +26,8 @@ URI="<URI>"
 - Deploy with `serverless deploy` after configuration.
 
 # Abuse & cost protection
-- `reservedConcurrency: 5` in `serverless.yml` caps concurrent Lambdas (and MongoDB connections).
-  New AWS accounts can have a total concurrency quota of 10, which makes reserving any fail the deploy:
-  check with `aws lambda get-account-settings` (`ConcurrentExecutions` should be well above 15).
+- Concurrency is capped by the account's Lambda quota (10 on this account). Reserving concurrency
+  fails the deploy while the quota is 10, because AWS keeps at least 10 unreserved.
 - `/shorten` is rate limited in MongoDB (`ratelimits` collection, auto-expiring):
   `SHORTEN_LIMIT_PER_IP_HOURLY` (default 20) and `SHORTEN_LIMIT_GLOBAL_DAILY` (default 200).
 - Links to `mattlau.dev`, the API's own host and API Gateway URLs are rejected (redirect loops).
@@ -38,9 +37,9 @@ URI="<URI>"
 # Short link redirects (Amplify)
 Short links stay at `mattlau.dev/<code>`, but must be redirected before the React app loads
 (link previewers don't run JavaScript). Apply the rules in `frontend/amplify-rewrites.json`
-after replacing `YOUR_API_DOMAIN` with the backend's domain:
+(the `/<code>` target is the backend's API Gateway stage URL):
 ```
-aws amplify update-app --app-id <APP_ID> --custom-rules file://frontend/amplify-rewrites.json
+aws amplify update-app --region ap-southeast-2 --app-id d25xmy8akb1mzi --custom-rules file://frontend/amplify-rewrites.json
 ```
 Rule order matters: site pages and static files first, then `/<code>` -> backend, then the SPA fallback.
 Any new single-segment page (e.g. `/contact`) needs its own rule above `/<code>`.
