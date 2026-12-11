@@ -1,5 +1,5 @@
 import { Router } from "express";
-import ShortUrl from "../models/ShortUrl";
+import { getFullURL, recordClick } from "../shortUrls";
 import { asyncHandler } from "../asyncHandler";
 
 const router = Router();
@@ -23,15 +23,11 @@ router.get(
       return;
     }
 
-    const doc = isCrawler(req.get("user-agent"))
-      ? await ShortUrl.findOne({ shortenedURL }, { fullURL: 1 }).lean()
-      : await ShortUrl.findOneAndUpdate(
-          { shortenedURL },
-          { $inc: { clicks: 1 } },
-          { projection: { fullURL: 1 }, lean: true }
-        );
+    const fullURL = isCrawler(req.get("user-agent"))
+      ? await getFullURL(shortenedURL)
+      : await recordClick(shortenedURL);
 
-    res.redirect(302, doc ? doc.fullURL : SITE_URL);
+    res.redirect(302, fullURL || SITE_URL);
   })
 );
 

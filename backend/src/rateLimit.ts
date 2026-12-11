@@ -1,5 +1,6 @@
 import { RequestHandler } from "express";
-import RateLimit from "./models/RateLimit";
+import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { doc, requireEnv } from "./dynamo";
 
 interface Limit {
   name: string;
@@ -10,24 +11,17 @@ interface Limit {
 
 const hit = async (key: string, windowSeconds: number) => {
   const window = Math.floor(Date.now() / 1000 / windowSeconds);
-  const _id = `${key}:${window}`;
-  const update = {
-    $inc: { count: 1 },
-    $setOnInsert: { expiresAt: new Date((window + 1) * windowSeconds * 1000) },
-  };
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const doc = await RateLimit.findOneAndUpdate({ _id }, update, {
-        upsert: true,
-        new: true,
-        lean: true,
-      });
-      return doc ? doc.count : 1;
-    } catch (e: any) {
-      if (e?.code === 11000 && attempt === 0) continue;
-      throw e;
-    }
-  }
+  const res = await doc.send(
+    new UpdateCommand({
+      TableName: requireEnv("RATE_LIMITS_TABLE"),
+      Key: { id: `${key}:${window}` },
+      UpdateExpression: "ADD #count :one SET expiresAt = :expiresAt",
+      ExpressionAttributeNames: { "#count": "count" },
+      ExpressionAttributeValues: { ":one": 1, ":expiresAt": (window + 1) * windowSeconds },
+      ReturnValues: "UPDATED_NEW",
+    })
+  );
+  return res.Attributes?.count as number;
 };
 
 export const rateLimit =

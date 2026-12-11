@@ -11,24 +11,17 @@
 - Optional `SITE_URL` env var: where unknown short codes redirect (default `https://www.mattlau.dev`)
 - Follow instructions at https://github.com/dougmoscrop/serverless-http/issues/34#issuecomment-637040059 for API Gateway configuration
 - Check domain DNS records (Domain Forwarding to Backend (api.example.com))
-- Check backend environment variables
 - Check REACT_APP_API environment variable for frontend
-- For a locally hosted backend, create a `.env` file with your MongoDB URI inside (`URI=<URI>`). Don't forget to specify which DB to connect to: `.../<DBName>?retryWrites`
-```
-URI="<URI>"
-```
-- For a serverless backend (AWS), create an `env.json` file with `URI` as a key instead:
-```json
-{
-    "URI": "<URI>"
-}
-```
+- The backend stores data in DynamoDB. `serverless deploy` creates the tables and passes their names to the
+  function as `SHORT_URLS_TABLE` and `RATE_LIMITS_TABLE`; no `env.json` is needed.
+- For a locally hosted backend, set `SHORT_URLS_TABLE` and `RATE_LIMITS_TABLE` to deployed table names and
+  provide AWS credentials and region (for example `AWS_REGION=ap-southeast-2`).
 - Deploy with `serverless deploy` after configuration.
 
 # Abuse & cost protection
 - Concurrency is capped by the account's Lambda quota (10 on this account). Reserving concurrency
   fails the deploy while the quota is 10, because AWS keeps at least 10 unreserved.
-- `/shorten` is rate limited in MongoDB (`ratelimits` collection, auto-expiring):
+- `/shorten` is rate limited in DynamoDB (rate-limits table, items auto-expire via TTL):
   `SHORTEN_LIMIT_PER_IP_HOURLY` (default 20) and `SHORTEN_LIMIT_GLOBAL_DAILY` (default 200).
 - Links to `mattlau.dev`, the API's own host and API Gateway URLs are rejected (redirect loops).
   Add more with `BLOCKED_HOSTS` (comma separated).
