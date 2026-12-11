@@ -1,4 +1,4 @@
-export const MAX_URL_LENGTH = 2048;
+export const MAX_URL_BYTES = 2048;
 
 const BLOCKED_HOSTS = new Set(
   ["mattlau.dev", "www.mattlau.dev", ...(process.env.BLOCKED_HOSTS || "").split(",")]
@@ -7,7 +7,7 @@ const BLOCKED_HOSTS = new Set(
 );
 
 export const isValidURL = (input: unknown, ownHost?: string) => {
-  if (typeof input !== "string" || input.length > MAX_URL_LENGTH) return false;
+  if (typeof input !== "string" || Buffer.byteLength(input) > MAX_URL_BYTES) return false;
 
   let url: URL;
   try {
