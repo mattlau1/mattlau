@@ -10,6 +10,7 @@ provider:
   environment:
     SHORT_URLS_TABLE: !Ref ShortUrlsTable
     RATE_LIMITS_TABLE: !Ref RateLimitsTable
+    AWS_MAX_ATTEMPTS: "2"
   iam:
     role:
       statements:
@@ -29,21 +30,168 @@ provider:
 functions:
   app:
     handler: src/app.handler
-    events:
-      - http:
-          path: /
-          method: ANY
-          cors: true
-      - http:
-          path: /{proxy+}
-          method: ANY
-          cors: true
+    url:
+      authorizer: aws_iam
+  killSwitch:
+    handler: src/killSwitch.handler
+    memorySize: 128
+    timeout: 10
+    role: KillSwitchRole
+    environment:
+      TARGET_FUNCTION_NAME: !Ref AppLambdaFunction
+custom:
+  killSwitch:
+    burstInvocationsPerMinute: 120
+    sustainedInvocationsPerHour: 250
+    reenableCron: cron(0 3 * * ? *)
+    reenableTimezone: Australia/Sydney
 resources:
+  Conditions:
+    HasCloudFrontDistribution: !Not [!Equals ["${param:cloudFrontDistributionArn, ''}", ""]]
+  Outputs:
+    BackendFunctionUrl:
+      Description: Origin URL for the CloudFront distribution (IAM-authenticated)
+      Value: !GetAtt AppLambdaFunctionUrl.FunctionUrl
+    KillSwitchFunctionName:
+      Value: !Ref KillSwitchLambdaFunction
   Resources:
+    CloudFrontInvokeFunctionUrlPermission:
+      Type: AWS::Lambda::Permission
+      Condition: HasCloudFrontDistribution
+      Properties:
+        Action: lambda:InvokeFunctionUrl
+        FunctionName: !Ref AppLambdaFunction
+        FunctionUrlAuthType: AWS_IAM
+        Principal: cloudfront.amazonaws.com
+        SourceArn: ${param:cloudFrontDistributionArn, ''}
+    CloudFrontInvokeFunctionPermission:
+      Type: AWS::Lambda::Permission
+      Condition: HasCloudFrontDistribution
+      Properties:
+        Action: lambda:InvokeFunction
+        FunctionName: !Ref AppLambdaFunction
+        Principal: cloudfront.amazonaws.com
+        SourceArn: ${param:cloudFrontDistributionArn, ''}
+    KillSwitchRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action: sts:AssumeRole
+        Policies:
+          - PolicyName: kill-switch
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: lambda:PutFunctionConcurrency
+                  Resource: !GetAtt AppLambdaFunction.Arn
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${self:service}-${sls:stage}-killSwitch:*"
+    BurstAlarm:
+      Type: AWS::CloudWatch::Alarm
+      DependsOn: BurstAlarmInvokePermission
+      Properties:
+        AlarmName: ${self:service}-${sls:stage}-invocations-burst
+        AlarmDescription: Backend invoked faster than any legitimate traffic; disables it until the daily re-enable
+        Namespace: AWS/Lambda
+        MetricName: Invocations
+        Dimensions:
+          - Name: FunctionName
+            Value: !Ref AppLambdaFunction
+        Statistic: Sum
+        Period: 60
+        EvaluationPeriods: 1
+        DatapointsToAlarm: 1
+        Threshold: ${self:custom.killSwitch.burstInvocationsPerMinute}
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - !GetAtt KillSwitchLambdaFunction.Arn
+    SustainedAlarm:
+      Type: AWS::CloudWatch::Alarm
+      DependsOn: SustainedAlarmInvokePermission
+      Properties:
+        AlarmName: ${self:service}-${sls:stage}-invocations-sustained
+        AlarmDescription: Backend invoked steadily above any legitimate hourly volume; disables it until the daily re-enable
+        Namespace: AWS/Lambda
+        MetricName: Invocations
+        Dimensions:
+          - Name: FunctionName
+            Value: !Ref AppLambdaFunction
+        Statistic: Sum
+        Period: 3600
+        EvaluationPeriods: 1
+        DatapointsToAlarm: 1
+        Threshold: ${self:custom.killSwitch.sustainedInvocationsPerHour}
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - !GetAtt KillSwitchLambdaFunction.Arn
+    BurstAlarmInvokePermission:
+      Type: AWS::Lambda::Permission
+      Properties:
+        Action: lambda:InvokeFunction
+        FunctionName: !Ref KillSwitchLambdaFunction
+        Principal: lambda.alarms.cloudwatch.amazonaws.com
+        SourceAccount: !Ref AWS::AccountId
+        SourceArn: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${self:service}-${sls:stage}-invocations-burst"
+    SustainedAlarmInvokePermission:
+      Type: AWS::Lambda::Permission
+      Properties:
+        Action: lambda:InvokeFunction
+        FunctionName: !Ref KillSwitchLambdaFunction
+        Principal: lambda.alarms.cloudwatch.amazonaws.com
+        SourceAccount: !Ref AWS::AccountId
+        SourceArn: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${self:service}-${sls:stage}-invocations-sustained"
+    ReenableSchedulerRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: scheduler.amazonaws.com
+              Action: sts:AssumeRole
+              Condition:
+                StringEquals:
+                  aws:SourceAccount: !Ref AWS::AccountId
+        Policies:
+          - PolicyName: reenable
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: lambda:DeleteFunctionConcurrency
+                  Resource: !GetAtt AppLambdaFunction.Arn
+    ReenableSchedule:
+      Type: AWS::Scheduler::Schedule
+      Properties:
+        Name: ${self:service}-${sls:stage}-reenable
+        Description: Removes the kill switch daily by deleting the backend's reserved concurrency
+        ScheduleExpression: ${self:custom.killSwitch.reenableCron}
+        ScheduleExpressionTimezone: ${self:custom.killSwitch.reenableTimezone}
+        FlexibleTimeWindow:
+          Mode: "OFF"
+        Target:
+          Arn: arn:aws:scheduler:::aws-sdk:lambda:deleteFunctionConcurrency
+          RoleArn: !GetAtt ReenableSchedulerRole.Arn
+          Input: !Sub '{"FunctionName":"${AppLambdaFunction}"}'
     ShortUrlsTable:
       Type: AWS::DynamoDB::Table
       Properties:
-        BillingMode: PAY_PER_REQUEST
+        BillingMode: PROVISIONED
+        ProvisionedThroughput:
+          ReadCapacityUnits: 14
+          WriteCapacityUnits: 11
         AttributeDefinitions:
           - AttributeName: code
             AttributeType: S
@@ -59,10 +207,16 @@ resources:
                 KeyType: HASH
             Projection:
               ProjectionType: KEYS_ONLY
+            ProvisionedThroughput:
+              ReadCapacityUnits: 4
+              WriteCapacityUnits: 3
     RateLimitsTable:
       Type: AWS::DynamoDB::Table
       Properties:
-        BillingMode: PAY_PER_REQUEST
+        BillingMode: PROVISIONED
+        ProvisionedThroughput:
+          ReadCapacityUnits: 3
+          WriteCapacityUnits: 8
         AttributeDefinitions:
           - AttributeName: id
             AttributeType: S

@@ -9,31 +9,101 @@
 - Local vs Lambda mode is detected automatically (`AWS_LAMBDA_FUNCTION_NAME`)
 - Check the CORS origin URL in `app.ts`
 - Optional `SITE_URL` env var: where unknown short codes redirect (default `https://www.mattlau.dev`)
-- Follow instructions at https://github.com/dougmoscrop/serverless-http/issues/34#issuecomment-637040059 for API Gateway configuration
-- Check domain DNS records (Domain Forwarding to Backend (api.example.com))
-- Check REACT_APP_API environment variable for frontend
 - The backend stores data in DynamoDB. `serverless deploy` creates the tables and passes their names to the
   function as `SHORT_URLS_TABLE` and `RATE_LIMITS_TABLE`; no `env.json` is needed.
 - For a locally hosted backend, set `SHORT_URLS_TABLE` and `RATE_LIMITS_TABLE` to deployed table names and
   provide AWS credentials and region (for example `AWS_REGION=ap-southeast-2`).
-- Deploy with `serverless deploy` after configuration.
+- Use Serverless Framework v3 only (`npx serverless@3`), never v4.
 
 # Abuse & cost protection
 - Concurrency is capped by the account's Lambda quota (10 on this account). Reserving concurrency
-  fails the deploy while the quota is 10, because AWS keeps at least 10 unreserved.
+  at deploy time fails while the quota is 10, because AWS keeps at least 10 unreserved; the kill switch
+  below sets and clears reserved concurrency at runtime instead.
 - `/shorten` is rate limited in DynamoDB (rate-limits table, items auto-expire via TTL):
   `SHORTEN_LIMIT_PER_IP_HOURLY` (default 20) and `SHORTEN_LIMIT_GLOBAL_DAILY` (default 200).
 - Links to `mattlau.dev`, the API's own host and API Gateway URLs are rejected (redirect loops).
   Add more with `BLOCKED_HOSTS` (comma separated).
 - Request bodies are capped at 4 KB and URLs at 2048 characters; Lambda timeout is 6 s; logs expire after 14 days.
 
-# Short link redirects (Amplify)
-Short links stay at `mattlau.dev/<code>`, but must be redirected before the React app loads
-(link previewers don't run JavaScript). Apply the rules in `frontend/amplify-rewrites.json`
-(the `/<code>` target is the backend's API Gateway stage URL):
+# Deploying behind CloudFront
+The backend has no API Gateway. `app` is a Lambda Function URL with `authorizer: aws_iam`, so only
+CloudFront (Origin Access Control, SigV4) can invoke it; direct calls get 403.
+
+Deploy order:
+1. `npx serverless@3 deploy` (no parameters). Note the `BackendFunctionUrl` stack output.
+2. Create the CloudFront distribution with that URL as a Lambda function URL origin and an OAC of
+   type `lambda`. CloudFront gives you the distribution ARN.
+3. Grant CloudFront permission to invoke, either by redeploying with the ARN
+   `npx serverless@3 deploy --param="cloudFrontDistributionArn=arn:aws:cloudfront::<account>:distribution/<id>"`
+   or with the two CLI grants below (use one method, not both):
 ```
-aws amplify update-app --region ap-southeast-2 --app-id d25xmy8akb1mzi --custom-rules file://frontend/amplify-rewrites.json
+aws lambda add-permission --region ap-southeast-2 --function-name mattlau-backend-dev-app \
+  --statement-id AllowCloudFrontInvokeFunctionUrl --action lambda:InvokeFunctionUrl \
+  --principal cloudfront.amazonaws.com --source-arn <distribution ARN> --function-url-auth-type AWS_IAM
+aws lambda add-permission --region ap-southeast-2 --function-name mattlau-backend-dev-app \
+  --statement-id AllowCloudFrontInvokeFunction --action lambda:InvokeFunction \
+  --principal cloudfront.amazonaws.com --source-arn <distribution ARN>
 ```
-Rule order matters: site pages and static files first, then `/<code>` -> backend, then the SPA fallback.
-Any new single-segment page (e.g. `/contact`) needs its own rule above `/<code>`.
-If the rules are missing, the React `/:shortURL` route still forwards to the backend as a fallback.
+Behaviours that route to this origin (`/r/*`, `/shorten`, `/clicks/*`, `/`):
+- Origin request policy `Managed-AllViewerExceptHostHeader` (id `b689b0a8-53d0-40ab-baf2-68738e2966ac`).
+  It forwards every viewer header except `Host` (a Function URL needs its own host) plus the
+  CloudFront viewer-location headers, including `CloudFront-Viewer-Address` and `User-Agent`
+  (needed for crawler detection).
+- Cache policy `Managed-CachingOptimized` on every behaviour (the Free plan allows no custom policies). Its key
+  is the path only and its minimum TTL is 1 s, so CloudFront may reuse a response for up to 1 s despite
+  `Cache-Control: no-store`. The router sends crawlers to `/r/<code>/` and everyone else to `/r/<code>`; both
+  match `GET /r/:code`, so a crawler's HTML and a browser's 302 never share a cache key. Only GET and HEAD are
+  cached, so `POST /shorten` and its per-IP 429 are never replayed to another viewer. Cached `/clicks/:code` and
+  redirects can be up to 1 s stale, and clicks served from cache are not counted.
+- All HTTP methods allowed for `/shorten`. With OAC, POST bodies must be signed: the browser must send the
+  SHA-256 hex digest of the body in the `x-amz-content-sha256` header.
+- Map a 429 from the origin (kill switch engaged) to a friendly error page.
+
+Client IP for rate limiting is `CloudFront-Viewer-Address` (port stripped, IPv6 reduced to its /64),
+falling back to the first `X-Forwarded-For` entry, then the socket address. Requests only reach Lambda
+through CloudFront (IAM auth), and CloudFront sets `CloudFront-Viewer-Address` itself, so a viewer cannot
+choose the value that is used. The `X-Forwarded-For` fallback is client-controllable (CloudFront appends
+the real address after anything the viewer sent) and is only reached when the primary header is missing.
+
+# Flat-cost design
+Target: stay inside AWS always-free allowances (hard $1/month), even under a flood.
+- DynamoDB uses provisioned capacity with auto scaling off. The always-free tier is 25 RCU and 25 WCU per
+  region, GSIs included:
+
+  | Object | RCU | WCU |
+  | --- | --- | --- |
+  | ShortUrlsTable | 14 | 11 |
+  | ShortUrlsTable `fullURL-index` | 4 | 3 |
+  | RateLimitsTable | 3 | 8 |
+  | Total (free: 25 / 25) | 21 | 22 |
+
+  Sizing: an item is the URL (up to 2 KB) plus a stored embed (up to about 5 KB), and a write costs 1 WCU per
+  KB, so a click (UpdateItem) costs 1 to 7 WCU: 11 WCU is at least 1.5 clicks/s sustained in the worst case
+  and about 10/s typically, with 300 s of burst credit on top. A crawler hit is one eventually consistent
+  GetItem (at most 1 RCU), so 14 RCU is 14 crawler hits/s. Embed saves are capped at 300 a day by the
+  fetch budget. The index is keys-only and is only written when a link is created. RateLimitsTable takes two
+  small UpdateItems per `/shorten` (about 4 shortens/s at 8 WCU) and one conditional UpdateItem per embed
+  fetch. The spare 4 RCU / 3 WCU keeps the total under the free limit. Exhausted capacity returns `503` with
+  `Retry-After` (the embed path falls back to a 302 instead); the SDK retries once (`AWS_MAX_ATTEMPTS=2`).
+- Kill switch: alarms `mattlau-backend-dev-invocations-burst` (at least 120 invocations in 60 s) and
+  `mattlau-backend-dev-invocations-sustained` (at least 250 invocations in 3600 s) invoke the
+  `killSwitch` Lambda, which sets the backend's reserved concurrency to 0 (Function URL then answers 429).
+  An EventBridge Scheduler schedule re-enables it daily at 03:00 Australia/Sydney by calling
+  `DeleteFunctionConcurrency` directly. Thresholds live under `custom.killSwitch` in `serverless.yml`.
+  The kill role may only call `lambda:PutFunctionConcurrency` on the backend function.
+- Free allowances: CloudWatch includes 10 standard-resolution alarm metrics a month
+  (https://aws.amazon.com/cloudwatch/pricing/); EventBridge Scheduler includes 14,000,000 invocations a month
+  (https://aws.amazon.com/eventbridge/pricing/); Lambda includes 1M requests and 400,000 GB-s a month.
+- Caveat: under a flood the account's 10 concurrent executions can be taken by the backend, so the
+  asynchronous alarm invocation of the kill Lambda may be throttled and retried by Lambda until a slot frees.
+  Raising the account concurrency quota above 10 removes the contention.
+
+Manual re-enable (and the check that it is engaged):
+```
+aws lambda delete-function-concurrency --region ap-southeast-2 --function-name mattlau-backend-dev-app
+aws lambda get-function-concurrency --region ap-southeast-2 --function-name mattlau-backend-dev-app
+```
+Manual kill:
+```
+aws lambda put-function-concurrency --region ap-southeast-2 --function-name mattlau-backend-dev-app --reserved-concurrent-executions 0
+```
