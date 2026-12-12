@@ -1,7 +1,9 @@
 export const MAX_SIGNED_MEDIA_URL_CHARS = 2048;
 
 const MEDIA_HOST_SUFFIXES = [".cdninstagram.com", ".fbcdn.net"];
-const HEX_EXPIRY = /^[0-9a-f]{1,10}$/i;
+const HEX_EXPIRY = /^[0-9a-f]{8}$/i;
+export const MAX_EXPIRY_HORIZON_SECONDS = 90 * 24 * 60 * 60;
+export const MAX_VIDEO_DIMENSION = 4096;
 
 export type SignedMediaUrlRejection =
   | "not-a-string"
@@ -10,11 +12,14 @@ export type SignedMediaUrlRejection =
   | "not-https"
   | "host-not-allowed"
   | "expiry-invalid"
-  | "expired";
+  | "expired"
+  | "expiry-too-far";
 
 export interface AcceptedMediaUrl {
   url: string;
   expiresAt: number;
+  width?: number;
+  height?: number;
 }
 
 export type SignedMediaUrlResult = { ok: true; media: AcceptedMediaUrl } | { ok: false; reason: SignedMediaUrlRejection };
@@ -32,6 +37,7 @@ export const acceptSignedMediaUrl = (value: unknown, nowSeconds: number): Signed
   }
   if (url.protocol !== "https:" || url.username || url.password || url.port) return reject("not-https");
   const host = url.hostname.toLowerCase();
+  if (host.split(".").some((label) => label === "")) return reject("host-not-allowed");
   if (!MEDIA_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length)) {
     return reject("host-not-allowed");
   }
@@ -39,6 +45,7 @@ export const acceptSignedMediaUrl = (value: unknown, nowSeconds: number): Signed
   if (expiry.length !== 1 || !HEX_EXPIRY.test(expiry[0])) return reject("expiry-invalid");
   const expiresAt = parseInt(expiry[0], 16);
   if (expiresAt <= nowSeconds) return reject("expired");
+  if (expiresAt > nowSeconds + MAX_EXPIRY_HORIZON_SECONDS) return reject("expiry-too-far");
   return { ok: true, media: { url: url.toString(), expiresAt } };
 };
 
@@ -48,3 +55,12 @@ export interface RequestedMedia {
   video?: AcceptedMediaUrl;
   image?: AcceptedMediaUrl;
 }
+
+const acceptDimension = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_VIDEO_DIMENSION ? value : undefined;
+
+export const acceptVideoDimensions = (width: unknown, height: unknown) => {
+  const w = acceptDimension(width);
+  const h = acceptDimension(height);
+  return w !== undefined && h !== undefined ? { width: w, height: h } : undefined;
+};

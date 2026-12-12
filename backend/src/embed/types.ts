@@ -25,6 +25,8 @@ export type StoredEmbed = EmbedData | null;
 export interface LinkRecord {
   fullURL: string;
   videoUrl?: string;
+  videoWidth?: number;
+  videoHeight?: number;
   imageUrl?: string;
   embed?: StoredEmbed;
   embedExpiresAt?: number;

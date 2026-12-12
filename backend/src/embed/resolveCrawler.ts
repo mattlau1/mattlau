@@ -3,7 +3,7 @@ import { LimitedFetchOptions } from "./fetchLimited";
 import { parsePost } from "./parsePost";
 import { renderEmbedPage, renderYouTubePage } from "./renderPage";
 import { fetchTikTok } from "./tiktok";
-import { acceptSignedMediaUrl } from "./signedMediaUrl";
+import { acceptSignedMediaUrl, acceptVideoDimensions } from "./signedMediaUrl";
 import { CrawlerResponse, EmbedData, EmbedDeps, LinkRecord, PostRef, StoredEmbed } from "./types";
 import { fetchX } from "./x";
 import { fetchYouTube } from "./youtube";
@@ -34,7 +34,10 @@ const withStoredMedia = (embed: StoredEmbed | undefined, link: LinkRecord, post:
   if (!image?.ok && !video?.ok) return embed;
   const merged: EmbedData = { ...embed };
   if (image?.ok) merged.image = image.media.url;
-  if (video?.ok) merged.video = { url: video.media.url, width: FALLBACK_VIDEO_WIDTH, height: FALLBACK_VIDEO_HEIGHT };
+  if (video?.ok) {
+    const size = acceptVideoDimensions(link.videoWidth, link.videoHeight) ?? { width: FALLBACK_VIDEO_WIDTH, height: FALLBACK_VIDEO_HEIGHT };
+    merged.video = { url: video.media.url, ...size };
+  }
   return merged;
 };
 

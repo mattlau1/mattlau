@@ -4,6 +4,7 @@ import serverless from "serverless-http";
 import shortenerRoutes from "./routes/shortener";
 import redirectRoutes from "./routes/redirect";
 import { isCapacityError } from "./capacity";
+import { JSON_BODY_LIMIT } from "./bodyLimit";
 
 const IS_LAMBDA = !!process.env.AWS_LAMBDA_FUNCTION_NAME;
 
@@ -23,7 +24,7 @@ app.use(
     optionsSuccessStatus: 200,
   })
 );
-app.use(express.json({ limit: "4kb" }));
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
 app.get("/", (req, res) => {
   res.send("Welcome to the mattlau API v5.0");

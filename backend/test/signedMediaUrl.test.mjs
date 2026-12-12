@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
+import { JSON_BODY_LIMIT } from "../dist/bodyLimit.js";
 import { acceptSignedMediaUrl } from "../dist/embed/signedMediaUrl.js";
 import { selectShortenLimit } from "../dist/botShorten.js";
 import { shortenHandler } from "../dist/shortenHandler.js";
@@ -23,7 +24,7 @@ test("a cdninstagram or fbcdn https url with a future hex oe is accepted", () =>
     assert.equal(result.media.expiresAt, EXPIRES);
     assert.equal(result.media.url, videoUrl(undefined, host));
   }
-  assert.equal(acceptSignedMediaUrl(videoUrl("6A1B2C3D".toLowerCase(), "a.cdninstagram.com"), 0).ok, true);
+  assert.equal(acceptSignedMediaUrl(videoUrl("6A1B2C3D".toLowerCase(), "a.cdninstagram.com"), 1_775_000_000).ok, true);
   assert.equal(acceptSignedMediaUrl(videoUrl(EXPIRES.toString(16).toUpperCase()), NOW).ok, true);
 });
 
@@ -59,7 +60,7 @@ test("http, credentials, ports and non-url values are rejected", () => {
 
 test("a missing, non-hex, repeated or oversized oe is rejected", () => {
   assert.equal(acceptSignedMediaUrl("https://a.cdninstagram.com/x.mp4", NOW).reason, "expiry-invalid");
-  for (const bad of ["", "zzzz", "12345678g", "-1", "0x6a1b2c3d", "123456789ab", "1.5"]) {
+  for (const bad of ["", "zzzz", "12345678g", "-1", "0x6a1b2c3d", "123456789ab", "1.5", "6b49d2", "006b49d2f0"]) {
     assert.equal(acceptSignedMediaUrl(videoUrl(bad), NOW).reason, "expiry-invalid", bad);
   }
   assert.equal(acceptSignedMediaUrl(`${videoUrl()}&oe=ffffffff`, NOW).reason, "expiry-invalid");
@@ -480,4 +481,98 @@ test("a tampered stored imageUrl with a foreign host is never rendered", async (
   const response = await resolveCrawlerResponse("abc", deps);
   assert.ok(!response.html.includes("evil.net"));
   assert.ok(!response.html.includes("og:image"));
+});
+
+test("an oe more than 90 days ahead is rejected, one inside the horizon is accepted", () => {
+  const horizon = 90 * 24 * 60 * 60;
+  assert.equal(acceptSignedMediaUrl(videoUrl((NOW + horizon).toString(16)), NOW).ok, true);
+  assert.equal(acceptSignedMediaUrl(videoUrl((NOW + horizon + 1).toString(16)), NOW).reason, "expiry-too-far");
+  assert.equal(acceptSignedMediaUrl(videoUrl("ffffffff"), NOW).reason, "expiry-too-far");
+  assert.equal(acceptSignedMediaUrl(imageUrl((NOW + horizon + 1).toString(16)), NOW).reason, "expiry-too-far");
+});
+
+test("hostnames with empty labels are rejected", () => {
+  for (const url of [
+    "https://evil.com%2E.cdninstagram.com/x.mp4?oe=6b49d2f0",
+    "https://evil.com..cdninstagram.com/x.mp4?oe=6b49d2f0",
+    "https://.a.cdninstagram.com/x.mp4?oe=6b49d2f0",
+    "https://a..fbcdn.net/x.mp4?oe=6b49d2f0",
+    "https://a.cdninstagram.com./x.mp4?oe=6b49d2f0",
+  ]) assert.equal(acceptSignedMediaUrl(url, NOW).ok, false, url);
+});
+
+test("the json body limit holds two 2048 character urls plus fullURL but still rejects oversized bodies", async () => {
+  const app = express();
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
+  app.post("/", (req, res) => res.sendStatus(200));
+  const server = app.listen(0);
+  const send = (body) =>
+    fetch(`http://127.0.0.1:${server.address().port}/`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await send({ fullURL: POST, videoUrl: "a".repeat(2048), imageUrl: "a".repeat(2048), videoWidth: 4096, videoHeight: 4096 })).status, 200);
+    assert.equal((await send({ fullURL: "a".repeat(9000) })).status, 413);
+  } finally {
+    server.close();
+  }
+});
+
+const sized = (extra) => ({ fullURL: POST, videoUrl: videoUrl(), ...extra });
+
+test("videoWidth and videoHeight are stored with the video only when both are integers 1 to 4096", async () => {
+  const cases = [
+    [{ videoWidth: 720, videoHeight: 1280 }, { width: 720, height: 1280 }],
+    [{ videoWidth: 1, videoHeight: 4096 }, { width: 1, height: 4096 }],
+    [{ videoWidth: 720 }, {}],
+    [{ videoHeight: 1280 }, {}],
+    [{ videoWidth: 0, videoHeight: 1280 }, {}],
+    [{ videoWidth: 720, videoHeight: 4097 }, {}],
+    [{ videoWidth: 720.5, videoHeight: 1280 }, {}],
+    [{ videoWidth: "720", videoHeight: 1280 }, {}],
+    [{ videoWidth: -3, videoHeight: -4 }, {}],
+    [{ videoWidth: null, videoHeight: 1280 }, {}],
+  ];
+  for (const [extra, expected] of cases) {
+    const { rows, deps } = memoryStore();
+    await withShorten(deps, async (post) => {
+      assert.equal((await post(sized(extra))).status, 200);
+    });
+    assert.deepEqual(rows.get("code0").media.video, { url: videoUrl(), expiresAt: EXPIRES, ...expected }, JSON.stringify(extra));
+  }
+});
+
+test("dimensions without an accepted videoUrl, or from unauthenticated callers, are never stored", async () => {
+  const { rows, deps } = memoryStore();
+  await silenced(async () => {
+    await withShorten(deps, async (post) => {
+      await post({ fullURL: POST, videoWidth: 720, videoHeight: 1280 });
+      await post(sized({ videoWidth: 720, videoHeight: 1280 }), false);
+      await post({ ...sized({ videoWidth: 720, videoHeight: 1280 }), fullURL: "https://x.com/i/status/20" });
+    });
+  });
+  for (const row of rows.values()) assert.deepEqual(row.media ?? {}, {});
+});
+
+test("re-shortening passes the new dimensions to the same update as the video", async () => {
+  const { rows, deps } = memoryStore();
+  const later = videoUrl((EXPIRES + 600).toString(16));
+  await withShorten(deps, async (post) => {
+    await post(sized({ videoWidth: 720, videoHeight: 1280 }));
+    await post({ fullURL: POST, videoUrl: later, videoWidth: 1080, videoHeight: 1920 });
+  });
+  assert.deepEqual(rows.get("code0").media.video, { url: later, expiresAt: EXPIRES + 600, width: 1080, height: 1920 });
+});
+
+test("stored dimensions size the stored video and fall back to 720x1280 when absent or invalid", async () => {
+  const render = async (extra) => {
+    const { deps } = crawlerWith({ videoUrl: videoUrl(), ...extra });
+    return (await resolveCrawlerResponse("abc", deps)).html;
+  };
+  const sizedHtml = await render({ videoWidth: 1080, videoHeight: 1920 });
+  assert.match(sizedHtml, /og:video:width" content="1080"/);
+  assert.match(sizedHtml, /og:video:height" content="1920"/);
+  for (const extra of [{}, { videoWidth: 1080 }, { videoWidth: 9999, videoHeight: 1920 }, { videoWidth: "1080", videoHeight: 1920 }]) {
+    const html = await render(extra);
+    assert.match(html, /og:video:width" content="720"/);
+    assert.match(html, /og:video:height" content="1280"/);
+  }
 });

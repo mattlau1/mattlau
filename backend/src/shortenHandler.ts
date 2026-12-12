@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { CanonicalResult } from "./canonicalUrl";
 import { parsePost } from "./embed/parsePost";
-import { acceptSignedMediaUrl, AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
+import { acceptSignedMediaUrl, acceptVideoDimensions, AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
 
 export interface ShortenDeps {
   canonicalise: (input: string) => Promise<CanonicalResult>;
@@ -37,7 +37,10 @@ const requestedMedia = (req: Request, res: Response, fullURL: string, deps: Shor
   const now = deps.nowSeconds?.() ?? Math.floor(Date.now() / 1000);
   for (const [kind, field] of given) {
     const result = acceptSignedMediaUrl(req.body[field], now);
-    if (result.ok) media[kind] = result.media;
+    if (result.ok) {
+      media[kind] = result.media;
+      if (kind === "video") Object.assign(result.media, acceptVideoDimensions(req.body.videoWidth, req.body.videoHeight));
+    }
     else console.warn("media url ignored", field, result.reason);
   }
   return media;
