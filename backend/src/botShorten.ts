@@ -22,5 +22,6 @@ export const selectShortenLimit =
       res.sendStatus(401);
       return;
     }
+    res.locals.botAuthenticated = true;
     return botLimit(req, res, next);
   };
