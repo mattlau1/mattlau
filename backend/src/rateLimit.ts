@@ -3,14 +3,14 @@ import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { doc, requireEnv } from "./dynamo";
 import { clientIp } from "./clientIp";
 
-interface Limit {
+export interface Limit {
   name: string;
   max: number;
   windowSeconds: number;
   perIp: boolean;
 }
 
-const hit = async (key: string, windowSeconds: number) => {
+const dynamoHit = async (key: string, windowSeconds: number) => {
   const window = Math.floor(Date.now() / 1000 / windowSeconds);
   const res = await doc.send(
     new UpdateCommand({
@@ -25,7 +25,10 @@ const hit = async (key: string, windowSeconds: number) => {
   return res.Attributes?.count as number;
 };
 
-export const rateLimit =
+export type Hit = (key: string, windowSeconds: number) => Promise<number>;
+
+export const createRateLimit =
+  (hit: Hit) =>
   (...limits: Limit[]): RequestHandler =>
   async (req, res, next) => {
     try {
@@ -43,3 +46,5 @@ export const rateLimit =
       next(e);
     }
   };
+
+export const rateLimit = createRateLimit(dynamoHit);

@@ -1,7 +1,13 @@
 import { RequestHandler } from "express";
 import { createHash, timingSafeEqual } from "crypto";
+import { Limit } from "./rateLimit";
 
 export const BOT_TOKEN_HEADER = "x-bot-token";
+
+export const botShortenLimits = (hourly: number, daily: number): Limit[] => [
+  { name: "shorten-bot", perIp: false, max: hourly, windowSeconds: 3600 },
+  { name: "shorten-bot", perIp: false, max: daily, windowSeconds: 86400 },
+];
 
 const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest();
 
