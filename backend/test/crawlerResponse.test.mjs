@@ -167,3 +167,14 @@ test("a failing cache write still redirects", async () => {
   });
   assert.deepEqual(await resolveCrawlerResponse("abc", deps), { kind: "redirect", url: IG_FULL_URL });
 });
+
+test("YouTube title comes from oembed and falls back to empty", async () => {
+  const { fetchYouTube } = await import("../dist/embed/youtube.js");
+  const ok = async (url) => {
+    assert.match(url, /^https:\/\/www\.youtube\.com\/oembed\?url=/);
+    return { status: 200, body: new Response('{"title":"Hello"}').body };
+  };
+  assert.equal((await fetchYouTube("dQw4w9WgXcQ", { fetch: ok, timeoutMs: 1000, headers: {} })).title, "Hello");
+  const bad = async () => ({ status: 500, body: null });
+  assert.equal((await fetchYouTube("dQw4w9WgXcQ", { fetch: bad, timeoutMs: 1000, headers: {} })).title, "");
+});

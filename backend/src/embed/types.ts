@@ -1,4 +1,4 @@
-export type Platform = "instagram" | "x" | "tiktok";
+export type Platform = "instagram" | "x" | "tiktok" | "youtube";
 
 export interface PostRef {
   platform: Platform;
@@ -38,5 +38,5 @@ export interface EmbedDeps {
 }
 
 export type CrawlerResponse =
-  | { kind: "html"; html: string }
+  | { kind: "html"; html: string; fullURL: string; mediaUrl?: string; playerPage: boolean }
   | { kind: "redirect"; url: string | undefined };

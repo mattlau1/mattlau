@@ -1,8 +1,9 @@
 import { escapeHtml } from "./escapeHtml";
 import { EmbedData, Platform } from "./types";
+import { youtubeWatchUrl } from "./youtube";
 
-const SITE_NAMES: Record<Platform, string> = { instagram: "Instagram", x: "X", tiktok: "TikTok" };
-const THEME_COLORS: Record<Platform, string> = { instagram: "#E1306C", x: "#1D9BF0", tiktok: "#FE2C55" };
+const SITE_NAMES: Record<Platform, string> = { instagram: "Instagram", x: "X", tiktok: "TikTok", youtube: "YouTube" };
+const THEME_COLORS: Record<Platform, string> = { instagram: "#E1306C", x: "#1D9BF0", tiktok: "#FE2C55", youtube: "#FF0000" };
 
 type Tag = readonly [attribute: "property" | "name", key: string, value: string | number];
 
@@ -46,6 +47,37 @@ export const buildTags = (embed: EmbedData, canonicalUrl: string): Tag[] => {
   }
   return tags;
 };
+
+export const buildYouTubeTags = (title: string, id: string): Tag[] => {
+  const player = `https://www.youtube.com/embed/${id}`;
+  const tags: Tag[] = [["property", "og:site_name", "YouTube"], ["property", "og:url", youtubeWatchUrl(id)]];
+  if (title) tags.push(["property", "og:title", title]);
+  tags.push(
+    ["property", "og:image", `https://i.ytimg.com/vi/${id}/hqdefault.jpg`],
+    ["property", "og:type", "video.other"],
+    ["property", "og:video:url", player],
+    ["property", "og:video:secure_url", player],
+    ["property", "og:video:type", "text/html"],
+    ["property", "og:video:width", 1280],
+    ["property", "og:video:height", 720],
+    ["name", "twitter:card", "player"],
+    ["name", "twitter:player", player],
+    ["name", "twitter:player:width", 1280],
+    ["name", "twitter:player:height", 720]
+  );
+  return tags;
+};
+
+export const renderYouTubePage = (title: string, id: string) =>
+  [
+    "<!DOCTYPE html>",
+    '<html><head><meta charset="utf-8">',
+    `<title>${escapeHtml(title || "YouTube")}</title>`,
+    `<link rel="canonical" href="${escapeHtml(youtubeWatchUrl(id))}">`,
+    `<meta http-equiv="refresh" content="0;url=${escapeHtml(youtubeWatchUrl(id))}">`,
+    ...buildYouTubeTags(title, id).map(renderTag),
+    "</head><body></body></html>",
+  ].join("\n");
 
 export const renderEmbedPage = (embed: EmbedData, canonicalUrl: string) =>
   [
