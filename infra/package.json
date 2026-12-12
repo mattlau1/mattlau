@@ -1,0 +1,9 @@
+{
+  "name": "mattlau-infra",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/router.test.js",
+    "generate-router": "node router/generate.js"
+  }
+}

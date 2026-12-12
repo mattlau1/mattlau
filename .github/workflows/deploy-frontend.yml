@@ -1,0 +1,92 @@
+name: Deploy frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - frontend/**
+      - infra/router/**
+      - .github/workflows/deploy-frontend.yml
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-frontend
+  cancel-in-progress: false
+
+jobs:
+  configuration:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          SITE_BUCKET: ${{ vars.SITE_BUCKET }}
+          DISTRIBUTION_ID: ${{ vars.DISTRIBUTION_ID }}
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          ROUTER_FUNCTION_NAME: ${{ vars.ROUTER_FUNCTION_NAME }}
+        run: |
+          missing=""
+          for name in SITE_BUCKET DISTRIBUTION_ID AWS_DEPLOY_ROLE_ARN ROUTER_FUNCTION_NAME; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::Skipping deploy, repository variables not set:$missing"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: configuration
+    if: needs.configuration.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    env:
+      SITE_BUCKET: ${{ vars.SITE_BUCKET }}
+      DISTRIBUTION_ID: ${{ vars.DISTRIBUTION_ID }}
+      ROUTER_FUNCTION_NAME: ${{ vars.ROUTER_FUNCTION_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - name: Test router
+        working-directory: infra
+        run: npm test
+      - name: Build
+        working-directory: frontend
+        env:
+          CI: "false"
+          REACT_APP_API: /api
+          NODE_OPTIONS: --openssl-legacy-provider
+        run: |
+          yarn install --frozen-lockfile
+          yarn build
+      - name: Generate router
+        run: node infra/router/generate.js frontend/build router.js
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Upload
+        working-directory: frontend/build
+        run: |
+          aws s3 sync static "s3://$SITE_BUCKET/static" --delete --cache-control "public, max-age=31536000, immutable"
+          aws s3 sync docs "s3://$SITE_BUCKET/docs" --delete --cache-control "public, max-age=86400, s-maxage=31536000"
+          aws s3 sync . "s3://$SITE_BUCKET" --exclude "static/*" --exclude "docs/*" --exclude "index.html" --delete --cache-control "public, max-age=86400, s-maxage=31536000"
+          aws s3 cp index.html "s3://$SITE_BUCKET/index.html" --cache-control "public, max-age=300, s-maxage=31536000"
+      - name: Publish router
+        run: |
+          etag=$(aws cloudfront describe-function --name "$ROUTER_FUNCTION_NAME" --stage DEVELOPMENT --query ETag --output text)
+          etag=$(aws cloudfront update-function --name "$ROUTER_FUNCTION_NAME" --if-match "$etag" \
+            --function-config "Comment=Routes short codes and API calls to the backend and page routes to index.html,Runtime=cloudfront-js-2.0" \
+            --function-code fileb://router.js --query ETag --output text)
+          aws cloudfront publish-function --name "$ROUTER_FUNCTION_NAME" --if-match "$etag"
+      - name: Invalidate
+        run: aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*"
