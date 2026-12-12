@@ -159,13 +159,39 @@ test("an unknown code redirects to the site", async () => {
   assert.deepEqual(await resolveCrawlerResponse("nope", deps), { kind: "redirect", url: undefined });
 });
 
-test("a failing cache write still redirects", async () => {
+test("a failing cache write still serves the fetched page instead of redirecting", async () => {
   const { deps } = makeDeps({
     saveEmbed: async () => {
       throw new Error("dynamo down");
     },
   });
-  assert.deepEqual(await resolveCrawlerResponse("abc", deps), { kind: "redirect", url: IG_FULL_URL });
+  const response = await resolveCrawlerResponse("abc", deps);
+  assert.equal(response.kind, "html");
+  assert.match(response.html, /<meta property="og:video" content="https:\/\/[^"]+\.mp4"/);
+});
+
+test("an Instagram video page carries only the media tags", async () => {
+  const { deps } = makeDeps();
+  const response = await resolveCrawlerResponse("abc", deps);
+  const head = response.html.slice(0, response.html.indexOf("</head>"));
+  for (const absent of ["og:title", "og:description", "og:site_name", "twitter:title", "twitter:description", "theme-color"]) {
+    assert.ok(!head.includes(`"${absent}"`), absent);
+  }
+  assert.match(head, /<title><\/title>/);
+  for (const present of ["og:type", "twitter:card", "og:video", "og:video:url", "og:video:secure_url", "og:video:type", "og:video:width", "og:video:height", "twitter:player:stream", "og:image"]) {
+    assert.ok(head.includes(`"${present}"`), present);
+  }
+});
+
+test("an Instagram post without an mp4 keeps the caption card", async () => {
+  const { deps } = makeDeps({
+    fetch: async () => okResponse(fixture("instagram-image-embed.html")),
+  });
+  const response = await resolveCrawlerResponse("abc", deps);
+  assert.equal(response.kind, "html");
+  for (const present of ["og:title", "og:site_name", "theme-color", "og:image"]) {
+    assert.ok(response.html.includes(`"${present}"`), present);
+  }
 });
 
 test("YouTube title comes from oembed and falls back to empty", async () => {

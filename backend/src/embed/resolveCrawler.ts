@@ -53,7 +53,7 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, opti
         headers: { Accept: "text/html,application/json;q=0.9,*/*;q=0.8" },
       }).catch(() => undefined)) ?? null;
     const ttl = embed ? EMBED_TTL_SECONDS : FAILED_EMBED_TTL_SECONDS;
-    await deps.saveEmbed(code, embed, nowSeconds + ttl);
+    await deps.saveEmbed(code, embed, nowSeconds + ttl).catch(() => undefined);
     return respond(embed, link.fullURL, post);
   } catch (_) {
     return respond(undefined, link.fullURL, post);
