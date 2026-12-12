@@ -5,6 +5,7 @@ import { parseTweetJson, syndicationToken } from "../dist/embed/x.js";
 import { parseTikTokHtml } from "../dist/embed/tiktok.js";
 import { buildTags } from "../dist/embed/renderPage.js";
 import { fixture } from "./embedHelpers.mjs";
+import { adversarialInputs } from "./instagramAdversarial.mjs";
 
 test("Instagram parser reads the video, poster, author and caption", () => {
   const embed = parseInstagramEmbedHtml(fixture("instagram-video-embed.html"));
@@ -26,6 +27,24 @@ test("Instagram parser reads an image post whose embed page has no contextJSON",
   assert.doesNotMatch(embed.description, /[<>]|&amp;/);
   assert.match(embed.image, /^https:\/\/[^/]+\.fbcdn\.net\/v\/[^&]+\.jpg\?(?:[^&;]+&)+[^&;]+$/);
   assert.equal(embed.video, undefined);
+});
+
+const ADVERSARIAL_IMAGE = "https://scontent.cdninstagram.com/v/a.jpg?a=1&b=2";
+
+test("Instagram parser handles 1 MiB of unclosed markup", () => {
+  for (const name of ["rawAngleBracketsInCaption", "unclosedCaptions"]) {
+    assert.deepEqual(
+      parseInstagramEmbedHtml(adversarialInputs[name]),
+      { platform: "instagram", title: "@someone", description: "", image: ADVERSARIAL_IMAGE },
+      name
+    );
+  }
+  assert.deepEqual(
+    parseInstagramEmbedHtml(adversarialInputs.rawAngleBracketsInCappedCaption),
+    { platform: "instagram", title: "@someone", description: "<".repeat(279) + "…", image: ADVERSARIAL_IMAGE }
+  );
+  assert.equal(parseInstagramEmbedHtml(adversarialInputs.unclosedImageTags), undefined);
+  assert.equal(parseInstagramEmbedHtml(adversarialInputs.unclosedUsernameLinks), undefined);
 });
 
 test("Instagram parser returns nothing for a login or error page", () => {
