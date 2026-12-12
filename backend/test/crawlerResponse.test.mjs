@@ -214,3 +214,37 @@ test("an Instagram video without a poster image falls back to the caption card",
   assert.ok(html.includes('"og:title"'));
   assert.ok(html.includes('"og:video"'));
 });
+
+const BOT_VIDEO = `https://scontent-syd2-1.cdninstagram.com/o1/v/t2/f2/m86/clip.mp4?oe=${(1_800_000_000 + 3_600).toString(16).toUpperCase()}&_nc_sid=1`;
+
+test("bot media renders a video card when the Instagram embed page fails", async () => {
+  const { deps } = makeDeps({
+    loadLink: async () => ({ fullURL: IG_FULL_URL, videoUrl: BOT_VIDEO, videoWidth: 720, videoHeight: 1280 }),
+    fetch: async () => ({ ok: false, status: 404, headers: new Headers(), body: null }),
+  });
+  const response = await resolveCrawlerResponse("abc", deps);
+  assert.equal(response.kind, "html");
+  assert.equal(response.mediaUrl, BOT_VIDEO);
+  assert.match(response.html, /<meta property="og:video" content="https:\/\/scontent-syd2-1\.cdninstagram\.com\//);
+  assert.match(response.html, /Instagram/);
+});
+
+test("bot media renders a video card from a cached failure and when the fetch budget is spent", async () => {
+  for (const overrides of [
+    { loadLink: async () => ({ fullURL: IG_FULL_URL, embed: null, embedExpiresAt: 1_800_000_000 + 60, videoUrl: BOT_VIDEO }) },
+    { loadLink: async () => ({ fullURL: IG_FULL_URL, videoUrl: BOT_VIDEO }), consumeFetchBudget: async () => false },
+  ]) {
+    const { deps } = makeDeps(overrides);
+    const response = await resolveCrawlerResponse("abc", deps);
+    assert.equal(response.kind, "html");
+    assert.equal(response.mediaUrl, BOT_VIDEO);
+  }
+});
+
+test("a failed embed page without usable bot media still redirects", async () => {
+  const { deps } = makeDeps({
+    loadLink: async () => ({ fullURL: IG_FULL_URL, videoUrl: "https://evil.example/clip.mp4?oe=7B3A1C00" }),
+    fetch: async () => ({ ok: false, status: 404, headers: new Headers(), body: null }),
+  });
+  assert.deepEqual(await resolveCrawlerResponse("abc", deps), { kind: "redirect", url: IG_FULL_URL });
+});

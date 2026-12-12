@@ -28,12 +28,15 @@ const fetchEmbed = (post: PostRef, options: LimitedFetchOptions): Promise<EmbedD
 const FALLBACK_VIDEO_WIDTH = 720;
 const FALLBACK_VIDEO_HEIGHT = 1280;
 
+export const BOT_MEDIA_ONLY_TITLE = "Instagram";
+
 const withStoredMedia = (embed: StoredEmbed | undefined, link: LinkRecord, post: PostRef, nowSeconds: number): StoredEmbed | undefined => {
-  if (!embed || post.platform !== "instagram") return embed;
-  const image = !embed.image && link.imageUrl !== undefined ? acceptSignedMediaUrl(link.imageUrl, nowSeconds) : undefined;
-  const video = !embed.video && link.videoUrl !== undefined ? acceptSignedMediaUrl(link.videoUrl, nowSeconds) : undefined;
+  if (post.platform !== "instagram") return embed;
+  const base: EmbedData = embed ?? { platform: "instagram", title: BOT_MEDIA_ONLY_TITLE, description: "" };
+  const image = !base.image && link.imageUrl !== undefined ? acceptSignedMediaUrl(link.imageUrl, nowSeconds) : undefined;
+  const video = !base.video && link.videoUrl !== undefined ? acceptSignedMediaUrl(link.videoUrl, nowSeconds) : undefined;
   if (!image?.ok && !video?.ok) return embed;
-  const merged: EmbedData = { ...embed };
+  const merged: EmbedData = { ...base };
   if (image?.ok) merged.image = image.media.url;
   if (video?.ok) {
     const size = acceptVideoDimensions(link.videoWidth, link.videoHeight) ?? { width: FALLBACK_VIDEO_WIDTH, height: FALLBACK_VIDEO_HEIGHT };
@@ -107,7 +110,7 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, opti
   if (!fresh) return markPending(respond(withStoredMedia(finalLink.embed, finalLink, post, nowSeconds), fullURL, post), pending);
 
   const outcome = await fresh;
-  if (!outcome.fetched) return markPending(respond(undefined, fullURL, post), pending);
+  if (!outcome.fetched) return markPending(respond(withStoredMedia(undefined, finalLink, post, nowSeconds), fullURL, post), pending);
   if (!pending) {
     const ttl = outcome.embed ? EMBED_TTL_SECONDS : FAILED_EMBED_TTL_SECONDS;
     await deps.saveEmbed(code, outcome.embed, nowSeconds + ttl).catch((e) => console.error("saveEmbed failed", e?.name));
