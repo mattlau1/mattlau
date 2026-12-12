@@ -1,6 +1,7 @@
 import { RequestHandler } from "express";
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { doc, requireEnv } from "./dynamo";
+import { clientIp } from "./clientIp";
 
 interface Limit {
   name: string;
@@ -29,7 +30,7 @@ export const rateLimit =
   async (req, res, next) => {
     try {
       for (const limit of limits) {
-        const key = limit.perIp ? `${limit.name}:ip:${req.ip}` : `${limit.name}:all`;
+        const key = limit.perIp ? `${limit.name}:ip:${clientIp(req.headers, req.socket.remoteAddress)}` : `${limit.name}:all`;
         const count = await hit(key, limit.windowSeconds);
         if (count > limit.max) {
           res.set("Retry-After", String(limit.windowSeconds));
