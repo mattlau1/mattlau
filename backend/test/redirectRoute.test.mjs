@@ -44,13 +44,28 @@ const storedEmbed = (extra) => ({
 const linkWith = (extra) => ({ loadLink: async () => ({ fullURL: "https://www.instagram.com/reel/CuE2WNQs6vH/", ...storedEmbed(extra) }) });
 const get = (base, ua) => fetch(`${base}/r/abc`, { headers: ua ? { "user-agent": ua } : {}, redirect: "manual" });
 
-test("Discordbot with a video is redirected to the video file", async () => {
-  const { deps } = makeDeps(linkWith({ image: "https://x.cdninstagram.com/i.jpg", video: { url: IG_VIDEO, width: 1, height: 1 } }));
+test("Discordbot gets the og:video page for an Instagram video", async () => {
+  const { deps } = makeDeps(linkWith({ image: "https://x.cdninstagram.com/i.jpg", video: { url: IG_VIDEO, width: 720, height: 1280 } }));
   await withServer(deps, async (base) => {
     const res = await get(base, "Mozilla/5.0 (compatible; Discordbot/2.0)");
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), IG_VIDEO);
+    assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
+    const html = await res.text();
+    assert.match(html, /<meta property="og:type" content="video.other">/);
+    assert.match(html, /<meta property="og:video" content="https:\/\/scontent.cdninstagram.com\/v\/video.mp4">/);
+    assert.match(html, /<meta property="og:video:type" content="video\/mp4">/);
+    assert.match(html, /<meta property="og:image" content="https:\/\/x.cdninstagram.com\/i.jpg">/);
+    assert.match(html, /<meta property="og:title" content="t">/);
+  });
+});
+
+test("Discordbot with an X video is still redirected to the video file", async () => {
+  const X_VIDEO = "https://video.twimg.com/v.mp4";
+  const { deps } = makeDeps({ loadLink: async () => ({ fullURL: "https://x.com/i/status/20", embed: { platform: "x", title: "t", description: "d", video: { url: X_VIDEO, width: 1, height: 1 } }, embedExpiresAt: 1_800_000_600 }) });
+  await withServer(deps, async (base) => {
+    const res = await get(base, "Discordbot/2.0");
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), X_VIDEO);
   });
 });
 

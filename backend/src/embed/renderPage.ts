@@ -23,6 +23,7 @@ export const buildTags = (embed: EmbedData, canonicalUrl: string): Tag[] => {
     const { url, width, height } = embed.video;
     tags.push(
       ["name", "twitter:card", "player"],
+      ["property", "og:type", "video.other"],
       ["property", "og:video", url],
       ["property", "og:video:secure_url", url],
       ["property", "og:video:type", "video/mp4"],

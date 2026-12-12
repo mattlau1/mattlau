@@ -15,8 +15,7 @@ export const isValidCode = (code: string) => /^[A-Za-z0-9_-]{1,64}$/.test(code);
 export const isDiscordbot = (userAgent: string | undefined) => !!userAgent && /discordbot/i.test(userAgent);
 
 const discordRedirectTarget = (response: Extract<CrawlerResponse, { kind: "html" }>) => {
-  if (response.playerPage) return undefined;
-  if (response.platform === "instagram") return response.mediaUrl;
+  if (response.playerPage || response.platform === "instagram") return undefined;
   return response.mediaUrl ?? response.fullURL;
 };
 
