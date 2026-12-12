@@ -26,10 +26,18 @@ export interface ApiErrorMessage {
   desc: string;
 }
 
-export const describeApiError = (status: number | undefined, fallback: string): ApiErrorMessage => {
-  if (status === 429) return { title: "Too many requests", desc: "Please wait a while and try again." };
-  if (status === undefined || status === 503) {
-    return { title: "Service temporarily unavailable", desc: "The link service is paused right now. Please try again later." };
-  }
+const RATE_LIMITED: ApiErrorMessage = { title: "Too many requests", desc: "Too many requests, try again shortly" };
+const PAUSED: ApiErrorMessage = {
+  title: "Service unavailable",
+  desc: "The service is paused or unavailable, try again later",
+};
+
+export const describeApiError = (
+  status: number | undefined,
+  fallback: string,
+  retryAfter?: string
+): ApiErrorMessage => {
+  if (status === 429) return retryAfter ? RATE_LIMITED : PAUSED;
+  if (status === undefined || status === 503) return PAUSED;
   return { title: "Something went wrong", desc: fallback };
 };
