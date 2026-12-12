@@ -10,7 +10,7 @@ type Tag = readonly [attribute: "property" | "name", key: string, value: string 
 const renderTag = ([attribute, key, value]: Tag) =>
   `<meta ${attribute}="${escapeHtml(key)}" content="${escapeHtml(String(value))}">`;
 
-const isPureVideo = (embed: EmbedData) => embed.platform === "instagram" && embed.video !== undefined;
+const isPureVideo = (embed: EmbedData) => embed.platform === "instagram" && embed.video !== undefined && Boolean(embed.image);
 
 const buildPureVideoTags = (embed: EmbedData & { video: NonNullable<EmbedData["video"]> }): Tag[] => {
   const { url, width, height } = embed.video;
@@ -31,7 +31,7 @@ const buildPureVideoTags = (embed: EmbedData & { video: NonNullable<EmbedData["v
 };
 
 export const buildTags = (embed: EmbedData, canonicalUrl: string): Tag[] => {
-  if (embed.platform === "instagram" && embed.video) return buildPureVideoTags({ ...embed, video: embed.video });
+  if (isPureVideo(embed) && embed.video) return buildPureVideoTags({ ...embed, video: embed.video });
   const tags: Tag[] = [
     ["property", "og:site_name", SITE_NAMES[embed.platform]],
     ["property", "og:title", embed.title],

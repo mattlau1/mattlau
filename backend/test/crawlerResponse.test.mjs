@@ -204,3 +204,13 @@ test("YouTube title comes from oembed and falls back to empty", async () => {
   const bad = async () => ({ status: 500, body: null });
   assert.equal((await fetchYouTube("dQw4w9WgXcQ", { fetch: bad, timeoutMs: 1000, headers: {} })).title, "");
 });
+
+test("an Instagram video without a poster image falls back to the caption card", async () => {
+  const { renderEmbedPage } = await import("../dist/embed/renderPage.js");
+  const html = renderEmbedPage(
+    { platform: "instagram", title: "t", description: "d", video: { url: "https://scontent.cdninstagram.com/v/v.mp4", width: 1, height: 1 } },
+    IG_FULL_URL
+  );
+  assert.ok(html.includes('"og:title"'));
+  assert.ok(html.includes('"og:video"'));
+});
