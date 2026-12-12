@@ -54,3 +54,6 @@ Run `infra/deploy.sh` (needs AWS credentials and an authenticated `gh`). It upda
 8. After a day of clean traffic delete the Amplify app and the API Gateway stage.
 
 Pushes to `main` that touch `frontend/` build, sync to S3 and invalidate through the deploy role (GitHub OIDC, trusted for `main` only).
+
+### Bot shorten token
+A trusted bot can call `POST /api/shorten` with an `x-bot-token` header to use its own daily bucket (`BOT_SHORTEN_LIMIT_DAILY`, default 300) instead of the public limits; a wrong token gets 401. The backend deploy reads the token from the SSM SecureString `/mattlau/bot-shorten-token` in `ap-southeast-2` (create it with `aws ssm put-parameter --region ap-southeast-2 --type SecureString --name /mattlau/bot-shorten-token --value <token>`), so the deploying credentials need `ssm:GetParameter` on it. Redeploy the backend after creating or rotating it. While the parameter is missing the bot path is off and any request carrying the header gets 401.

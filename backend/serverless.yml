@@ -11,6 +11,7 @@ provider:
     SHORT_URLS_TABLE: !Ref ShortUrlsTable
     RATE_LIMITS_TABLE: !Ref RateLimitsTable
     AWS_MAX_ATTEMPTS: "2"
+    BOT_SHORTEN_TOKEN: ${ssm:/mattlau/bot-shorten-token, ''}
   iam:
     role:
       statements:
