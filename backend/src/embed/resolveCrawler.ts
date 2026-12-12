@@ -26,9 +26,9 @@ const fetchEmbed = (post: PostRef, options: LimitedFetchOptions): Promise<EmbedD
 const respond = (embed: StoredEmbed | undefined, fullURL: string, post: PostRef): CrawlerResponse => {
   if (!embed) return { kind: "redirect", url: fullURL };
   if (post.platform === "youtube") {
-    return { kind: "html", html: renderYouTubePage(embed.title, post.id) };
+    return { kind: "html", html: renderYouTubePage(embed.title, post.id), fullURL, playerPage: true, platform: post.platform };
   }
-  return { kind: "html", html: renderEmbedPage(embed, fullURL), mediaUrl: embed.video?.url };
+  return { kind: "html", html: renderEmbedPage(embed, fullURL), fullURL, mediaUrl: embed.video?.url, playerPage: false, platform: post.platform };
 };
 
 export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, options: { youtube?: boolean } = {}): Promise<CrawlerResponse> => {
