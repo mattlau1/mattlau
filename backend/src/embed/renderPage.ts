@@ -33,7 +33,7 @@ export const buildTags = (embed: EmbedData, canonicalUrl: string): Tag[] => {
       ["name", "twitter:player:height", height]
     );
     if (embed.image) {
-      tags.push(["property", "og:image", embed.image], ["name", "twitter:image", "0"]);
+      tags.push(["property", "og:image", embed.image], ["name", "twitter:image", embed.image]);
     }
   } else if (embed.image) {
     tags.push(

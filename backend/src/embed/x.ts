@@ -1,7 +1,7 @@
 import { fetchLimitedText, LimitedFetchOptions } from "./fetchLimited";
 import { acceptDimension, acceptMediaUrl } from "./mediaUrl";
 import { EmbedData } from "./types";
-import { truncate } from "./escapeHtml";
+import { decodeEntities, truncate } from "./escapeHtml";
 
 const X_MEDIA_HOSTS = ["twimg.com"];
 const TWEET_ID = /^[0-9]{1,20}$/;
@@ -41,12 +41,12 @@ export const parseTweetJson = (json: string): EmbedData | undefined => {
       return {
         platform: "x",
         title: `${displayName} (@${screenName})`,
-        description: truncate(tweet.text, DESCRIPTION_CHARS),
+        description: truncate(decodeEntities(tweet.text), DESCRIPTION_CHARS),
       };
     }
 
     const size = videoUrl ? VARIANT_SIZE.exec(videoUrl) : null;
-    const text = tweet.text.replace(TRAILING_SHORT_LINKS, "");
+    const text = decodeEntities(tweet.text).replace(TRAILING_SHORT_LINKS, "");
     return {
       platform: "x",
       title: `${displayName} (@${screenName})`,
@@ -65,10 +65,13 @@ export const parseTweetJson = (json: string): EmbedData | undefined => {
   }
 };
 
+export const syndicationToken = (tweetId: string) =>
+  ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+
 export const fetchX = async (tweetId: string, options: LimitedFetchOptions) => {
   if (!TWEET_ID.test(tweetId)) return undefined;
   const json = await fetchLimitedText(
-    `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=a`,
+    `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${syndicationToken(tweetId)}`,
     options
   );
   return json ? parseTweetJson(json) : undefined;
