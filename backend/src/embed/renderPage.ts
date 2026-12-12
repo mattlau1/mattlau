@@ -10,7 +10,28 @@ type Tag = readonly [attribute: "property" | "name", key: string, value: string 
 const renderTag = ([attribute, key, value]: Tag) =>
   `<meta ${attribute}="${escapeHtml(key)}" content="${escapeHtml(String(value))}">`;
 
+const isPureVideo = (embed: EmbedData) => embed.platform === "instagram" && embed.video !== undefined && Boolean(embed.image);
+
+const buildPureVideoTags = (embed: EmbedData & { video: NonNullable<EmbedData["video"]> }): Tag[] => {
+  const { url, width, height } = embed.video;
+  const tags: Tag[] = [
+    ["property", "og:type", "video.other"],
+    ["name", "twitter:card", "player"],
+    ["property", "og:video", url],
+    ["property", "og:video:url", url],
+    ["property", "og:video:secure_url", url],
+    ["property", "og:video:type", "video/mp4"],
+    ["property", "og:video:width", width],
+    ["property", "og:video:height", height],
+    ["name", "twitter:player:stream", url],
+    ["name", "twitter:player:stream:content_type", "video/mp4"],
+  ];
+  if (embed.image) tags.push(["property", "og:image", embed.image]);
+  return tags;
+};
+
 export const buildTags = (embed: EmbedData, canonicalUrl: string): Tag[] => {
+  if (isPureVideo(embed) && embed.video) return buildPureVideoTags({ ...embed, video: embed.video });
   const tags: Tag[] = [
     ["property", "og:site_name", SITE_NAMES[embed.platform]],
     ["property", "og:title", embed.title],
@@ -84,7 +105,7 @@ export const renderEmbedPage = (embed: EmbedData, canonicalUrl: string) =>
   [
     "<!DOCTYPE html>",
     '<html><head><meta charset="utf-8">',
-    `<title>${escapeHtml(embed.title)}</title>`,
+    `<title>${isPureVideo(embed) ? "" : escapeHtml(embed.title)}</title>`,
     `<link rel="canonical" href="${escapeHtml(canonicalUrl)}">`,
     `<meta http-equiv="refresh" content="0;url=${escapeHtml(canonicalUrl)}">`,
     ...buildTags(embed, canonicalUrl).map(renderTag),

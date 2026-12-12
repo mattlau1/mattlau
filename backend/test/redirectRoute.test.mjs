@@ -55,7 +55,7 @@ test("Discordbot gets the og:video page for an Instagram video", async () => {
     assert.match(html, /<meta property="og:video" content="https:\/\/scontent.cdninstagram.com\/v\/video.mp4">/);
     assert.match(html, /<meta property="og:video:type" content="video\/mp4">/);
     assert.match(html, /<meta property="og:image" content="https:\/\/x.cdninstagram.com\/i.jpg">/);
-    assert.match(html, /<meta property="og:title" content="t">/);
+    assert.doesNotMatch(html, /og:title|og:description|og:site_name|theme-color/);
   });
 });
 
