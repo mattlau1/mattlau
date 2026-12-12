@@ -1,6 +1,6 @@
 import { AxiosError } from "axios";
 import React, { useEffect, useState } from "react";
-import { getJson, postJson } from "../../api";
+import { describeApiError, getJson, postJson } from "../../api";
 
 interface ShortenProps { }
 
@@ -54,15 +54,12 @@ export const Shorten: React.FC<ShortenProps> = () => {
       })
       .catch((err: AxiosError) => {
         console.log(err);
-        if (err.response?.status === 429) {
-          setAlertTitle("Too many links shortened");
-          setAlertDesc("Please wait a while and try again.");
-          setAlertType(AlertType.ERROR);
-        } else if (err.response?.status === 400) {
+        if (err.response?.status === 400) {
           setInvalidLinkAlert();
         } else {
-          setAlertTitle("Something went wrong");
-          setAlertDesc("The link could not be shortened. Please try again later.");
+          const message = describeApiError(err.response?.status, "The link could not be shortened. Please try again later.");
+          setAlertTitle(message.title);
+          setAlertDesc(message.desc);
           setAlertType(AlertType.ERROR);
         }
         showAlert();
@@ -90,10 +87,15 @@ export const Shorten: React.FC<ShortenProps> = () => {
       })
       .catch((err: AxiosError) => {
         console.log(err);
-        if (err.response) {
+        if (err.response?.status === 404) {
           setInvalidLinkAlert();
-          showAlert();
+        } else {
+          const message = describeApiError(err.response?.status, "The click count could not be loaded.");
+          setAlertTitle(message.title);
+          setAlertDesc(message.desc);
+          setAlertType(AlertType.ERROR);
         }
+        showAlert();
       });
   };
 
