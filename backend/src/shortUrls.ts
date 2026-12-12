@@ -1,6 +1,7 @@
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import randomWords from "random-words";
 import { doc, isConditionFailure, requireEnv } from "./dynamo";
+import type { StoredEmbed } from "./embed/types";
 
 const FULL_URL_INDEX = "fullURL-index";
 
@@ -68,4 +69,29 @@ export const getClicks = async (code: string) => {
     new GetCommand({ TableName: table(), Key: { code }, ProjectionExpression: "clicks" })
   );
   return res.Item ? (res.Item.clicks as number) : undefined;
+};
+
+export const getLinkForCrawler = async (code: string) => {
+  const res = await doc.send(
+    new GetCommand({
+      TableName: table(),
+      Key: { code },
+      ProjectionExpression: "fullURL, embed, embedExpiresAt",
+    })
+  );
+  return res.Item as
+    | { fullURL: string; embed?: StoredEmbed; embedExpiresAt?: number }
+    | undefined;
+};
+
+export const saveEmbed = async (code: string, embed: StoredEmbed, embedExpiresAt: number) => {
+  await doc.send(
+    new UpdateCommand({
+      TableName: table(),
+      Key: { code },
+      UpdateExpression: "SET embed = :embed, embedExpiresAt = :expiresAt",
+      ConditionExpression: "attribute_exists(code)",
+      ExpressionAttributeValues: { ":embed": embed, ":expiresAt": embedExpiresAt },
+    })
+  );
 };
