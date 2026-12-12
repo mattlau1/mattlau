@@ -17,9 +17,21 @@ test("Instagram parser reads the video, poster, author and caption", () => {
   assert.match(embed.image, /\.jpg$/);
 });
 
+test("Instagram parser reads an image post whose embed page has no contextJSON", () => {
+  const embed = parseInstagramEmbedHtml(fixture("instagram-image-embed.html"));
+  assert.equal(embed.platform, "instagram");
+  assert.equal(embed.title, "@world_record_egg");
+  assert.match(embed.description, /^Let’s set a world record together/);
+  assert.match(embed.description, /#LikeTheEgg #EggSoldiers #EggGang$/);
+  assert.doesNotMatch(embed.description, /[<>]|&amp;/);
+  assert.match(embed.image, /^https:\/\/[^/]+\.fbcdn\.net\/v\/[^&]+\.jpg\?(?:[^&;]+&)+[^&;]+$/);
+  assert.equal(embed.video, undefined);
+});
+
 test("Instagram parser returns nothing for a login or error page", () => {
   assert.equal(parseInstagramEmbedHtml("<html><body>Log in to Instagram</body></html>"), undefined);
   assert.equal(parseInstagramEmbedHtml('"contextJSON":"not json"'), undefined);
+  assert.equal(parseInstagramEmbedHtml('"contextJSON":null<img class="EmbeddedMediaImage" src="https://evil.example/a.jpg" />'), undefined);
 });
 
 test("X parser picks the highest-bitrate mp4 and its dimensions", () => {
