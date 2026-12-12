@@ -12,6 +12,11 @@ Parameters:
     Type: String
     Description: Host of the backend Lambda Function URL, without scheme or path.
     AllowedPattern: "^[a-z0-9]+\\.lambda-url\\.[a-z0-9-]+\\.on\\.aws$"
+  AttachAlias:
+    Type: String
+    Description: Set to false for the first deploy, while the DNS record for DomainName still points at another CloudFront distribution.
+    AllowedValues: ["true", "false"]
+    Default: "true"
   SubscribeToFreePlan:
     Type: String
     AllowedValues: ["true", "false"]
@@ -39,6 +44,7 @@ Parameters:
     MinValue: 10
 
 Conditions:
+  UseAlias: !Equals [!Ref AttachAlias, "true"]
   Subscribe: !Equals [!Ref SubscribeToFreePlan, "true"]
   CreateOidcProvider: !Equals [!Ref GitHubOidcProviderArn, ""]
 
@@ -322,13 +328,14 @@ Resources:
         Enabled: true
         HttpVersion: http2and3
         IPV6Enabled: true
-        Aliases:
-          - !Ref DomainName
+        Aliases: !If [UseAlias, [!Ref DomainName], !Ref "AWS::NoValue"]
         WebACLId: !GetAtt WebAcl.Arn
-        ViewerCertificate:
-          AcmCertificateArn: !Ref CertificateArn
-          SslSupportMethod: sni-only
-          MinimumProtocolVersion: TLSv1.2_2021
+        ViewerCertificate: !If
+          - UseAlias
+          - AcmCertificateArn: !Ref CertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
         Origins:
           - Id: site
             DomainName: !GetAtt SiteBucket.RegionalDomainName
