@@ -5,6 +5,7 @@ import { renderEmbedPage, renderYouTubePage } from "./renderPage";
 import { fetchTikTok } from "./tiktok";
 import { acceptSignedMediaUrl, acceptVideoDimensions } from "./signedMediaUrl";
 import { CrawlerResponse, EmbedData, EmbedDeps, LinkRecord, PostRef, StoredEmbed } from "./types";
+import { isAwaitingBinding, isAwaitingMedia, isPending, LIVE_WAIT_TIMING, realSleep, WaitClock, waitWhile } from "../pendingLink";
 import { fetchX } from "./x";
 import { fetchYouTube } from "./youtube";
 
@@ -49,31 +50,82 @@ const respond = (embed: StoredEmbed | undefined, fullURL: string, post: PostRef)
   return { kind: "html", html: renderEmbedPage(embed, fullURL), fullURL, mediaUrl: embed.video?.url, playerPage: false, platform: post.platform };
 };
 
-export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, options: { youtube?: boolean } = {}): Promise<CrawlerResponse> => {
-  const link = await deps.loadLink(code).catch(() => undefined);
-  if (!link) return { kind: "redirect", url: undefined };
+const markPending = (response: CrawlerResponse, pending: boolean): CrawlerResponse =>
+  pending ? { ...response, pending: true } : response;
 
-  const post = parsePost(link.fullURL);
-  if (!post || (post.platform === "youtube" && !options.youtube)) return { kind: "redirect", url: link.fullURL };
+type FreshEmbed = { fetched: false } | { fetched: true; embed: StoredEmbed };
 
-  const nowSeconds = Math.floor(deps.nowMs() / 1000);
-  if (link.embed !== undefined && (link.embedExpiresAt ?? 0) > nowSeconds) {
-    return respond(withStoredMedia(link.embed, link, post, nowSeconds), link.fullURL, post);
-  }
-
+const fetchFresh = async (post: PostRef, deps: EmbedDeps, budgetEndMs: number): Promise<FreshEmbed> => {
   try {
-    if (!(await deps.consumeFetchBudget(deps.nowMs()))) return respond(undefined, link.fullURL, post);
-
+    if (!(await deps.consumeFetchBudget(deps.nowMs()))) return { fetched: false };
+    const timeoutMs = Math.min(deps.timeoutMs, budgetEndMs - deps.nowMs());
+    if (timeoutMs <= 0) return { fetched: false };
     const embed =
       (await fetchEmbed(post, {
         fetch: deps.fetch,
-        timeoutMs: deps.timeoutMs,
+        timeoutMs,
         headers: { Accept: "text/html,application/json;q=0.9,*/*;q=0.8" },
       }).catch(() => undefined)) ?? null;
-    const ttl = embed ? EMBED_TTL_SECONDS : FAILED_EMBED_TTL_SECONDS;
-    await deps.saveEmbed(code, embed, nowSeconds + ttl).catch((e) => console.error("saveEmbed failed", e?.name));
-    return respond(withStoredMedia(embed, link, post, nowSeconds), link.fullURL, post);
+    return { fetched: true, embed };
   } catch (_) {
-    return respond(undefined, link.fullURL, post);
+    return { fetched: false };
   }
+};
+
+const mayWait = async (deps: EmbedDeps, nowMs: number) => {
+  if (!deps.consumeWaitBudget) return true;
+  return deps.consumeWaitBudget(nowMs).catch(() => false);
+};
+
+export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, options: { youtube?: boolean } = {}): Promise<CrawlerResponse> => {
+  const timing = deps.waitTiming ?? LIVE_WAIT_TIMING;
+  const clock: WaitClock = { nowMs: () => deps.nowMs(), sleep: deps.sleep ?? realSleep };
+  const startMs = deps.nowMs();
+  const reload = () => deps.loadLink(code);
+  const first = await reload().catch(() => undefined);
+  const deadlineMs = isPending(first, startMs) && (await mayWait(deps, startMs)) ? startMs + Math.min(timing.capMs, timing.responseBudgetMs) : startMs;
+
+  const binding = await waitWhile(first, reload, (row, now) => isAwaitingBinding(row, now), deadlineMs, clock, timing.pollMs);
+  const link = binding.row;
+  if (!link || link.fullURL === undefined) {
+    return markPending({ kind: "redirect", url: undefined }, isAwaitingBinding(link, deps.nowMs()));
+  }
+  const fullURL = link.fullURL;
+
+  const post = parsePost(fullURL);
+  if (!post || (post.platform === "youtube" && !options.youtube)) return { kind: "redirect", url: fullURL };
+
+  const cached = link.embed !== undefined && (link.embedExpiresAt ?? 0) > Math.floor(deps.nowMs() / 1000);
+  const fresh = cached ? undefined : fetchFresh(post, deps, startMs + timing.responseBudgetMs);
+
+  const media = await waitWhile(link, reload, (row, now) => isAwaitingMedia(row, now), deadlineMs, clock, timing.pollMs);
+  const latest = media.row?.fullURL === fullURL ? media.row : link;
+  const finalLink: LinkRecord = { ...latest, fullURL };
+  const nowSeconds = Math.floor(deps.nowMs() / 1000);
+  const pending = isAwaitingMedia(latest, deps.nowMs());
+
+  if (!fresh) return markPending(respond(withStoredMedia(finalLink.embed, finalLink, post, nowSeconds), fullURL, post), pending);
+
+  const outcome = await fresh;
+  if (!outcome.fetched) return markPending(respond(undefined, fullURL, post), pending);
+  if (!pending) {
+    const ttl = outcome.embed ? EMBED_TTL_SECONDS : FAILED_EMBED_TTL_SECONDS;
+    await deps.saveEmbed(code, outcome.embed, nowSeconds + ttl).catch((e) => console.error("saveEmbed failed", e?.name));
+  }
+  return markPending(respond(withStoredMedia(outcome.embed, finalLink, post, nowSeconds), fullURL, post), pending);
+};
+
+export const resolveVisitorTarget = async (
+  code: string,
+  deps: EmbedDeps,
+  recordClick: (code: string) => Promise<string | undefined>
+): Promise<string | undefined> => {
+  const timing = deps.waitTiming ?? LIVE_WAIT_TIMING;
+  const clock: WaitClock = { nowMs: () => deps.nowMs(), sleep: deps.sleep ?? realSleep };
+  const startMs = deps.nowMs();
+  const reload = () => deps.loadLink(code);
+  const first = await reload().catch(() => undefined);
+  if (!isAwaitingBinding(first, startMs) || !(await mayWait(deps, startMs))) return undefined;
+  const binding = await waitWhile(first, reload, (row, now) => isAwaitingBinding(row, now), startMs + Math.min(timing.capMs, timing.responseBudgetMs), clock, timing.pollMs);
+  return binding.row?.fullURL === undefined ? undefined : recordClick(code);
 };

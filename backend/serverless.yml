@@ -211,6 +211,9 @@ resources:
             ProvisionedThroughput:
               ReadCapacityUnits: 4
               WriteCapacityUnits: 3
+        TimeToLiveSpecification:
+          AttributeName: reservationExpiresAt
+          Enabled: true
     RateLimitsTable:
       Type: AWS::DynamoDB::Table
       Properties:

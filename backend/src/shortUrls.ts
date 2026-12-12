@@ -1,7 +1,9 @@
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import randomWords from "random-words";
 import { doc, isConditionFailure, requireEnv } from "./dynamo";
-import type { StoredEmbed } from "./embed/types";
+import type { LinkRow, StoredEmbed } from "./embed/types";
+import type { BindOutcome } from "./reservations";
+import { RESERVATION_TTL_SECONDS } from "./reservations";
 import type { AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
 
 const FULL_URL_INDEX = "fullURL-index";
@@ -99,7 +101,7 @@ export const recordClick = async (code: string) => {
         TableName: table(),
         Key: { code },
         UpdateExpression: "ADD clicks :one",
-        ConditionExpression: "attribute_exists(code)",
+        ConditionExpression: "attribute_exists(fullURL)",
         ExpressionAttributeValues: { ":one": 1 },
         ReturnValues: "ALL_NEW",
       })
@@ -123,12 +125,12 @@ export const getLinkForCrawler = async (code: string) => {
     new GetCommand({
       TableName: table(),
       Key: { code },
-      ProjectionExpression: "fullURL, embed, embedExpiresAt, videoUrl, videoWidth, videoHeight, imageUrl",
+      ProjectionExpression:
+        "fullURL, embed, embedExpiresAt, videoUrl, videoWidth, videoHeight, imageUrl, reservedAt, reservationExpiresAt, mediaPendingUntil",
+      ConsistentRead: true,
     })
   );
-  return res.Item as
-    | { fullURL: string; embed?: StoredEmbed; embedExpiresAt?: number; videoUrl?: string; videoWidth?: number; videoHeight?: number; imageUrl?: string }
-    | undefined;
+  return res.Item as LinkRow | undefined;
 };
 
 export const saveEmbed = async (code: string, embed: StoredEmbed, embedExpiresAt: number) => {
@@ -141,4 +143,70 @@ export const saveEmbed = async (code: string, embed: StoredEmbed, embedExpiresAt
       ExpressionAttributeValues: { ":embed": embed, ":expiresAt": embedExpiresAt },
     })
   );
+};
+
+export const putReservedCode = async (code: string, nowMs: number) => {
+  try {
+    await doc.send(
+      new PutCommand({
+        TableName: table(),
+        Item: { code, reservedAt: nowMs, reservationExpiresAt: Math.floor(nowMs / 1000) + RESERVATION_TTL_SECONDS },
+        ConditionExpression: "attribute_not_exists(code)",
+      })
+    );
+    return true;
+  } catch (e) {
+    if (isConditionFailure(e)) return false;
+    throw e;
+  }
+};
+
+export const bindCode = async (
+  code: string,
+  fullURL: string,
+  mediaPendingUntil: number | undefined,
+  nowMs: number
+): Promise<BindOutcome> => {
+  const sets = ["fullURL = :u", "clicks = if_not_exists(clicks, :zero)"];
+  const removes = ["reservationExpiresAt"];
+  const values: Record<string, unknown> = { ":u": fullURL, ":zero": 0, ":nowSeconds": Math.floor(nowMs / 1000) };
+  if (mediaPendingUntil === undefined) removes.push("mediaPendingUntil");
+  else {
+    sets.push("mediaPendingUntil = :pendingUntil");
+    values[":pendingUntil"] = mediaPendingUntil;
+  }
+  try {
+    const res = await doc.send(
+      new UpdateCommand({
+        TableName: table(),
+        Key: { code },
+        UpdateExpression: `SET ${sets.join(", ")} REMOVE ${removes.join(", ")}`,
+        ConditionExpression:
+          "attribute_exists(reservedAt) AND (fullURL = :u OR (attribute_not_exists(fullURL) AND reservationExpiresAt > :nowSeconds))",
+        ExpressionAttributeValues: values,
+        ReturnValues: "ALL_OLD",
+      })
+    );
+    const old = res.Attributes;
+    return { bound: true, firstBindOfReservedAt: old?.fullURL === undefined ? (old?.reservedAt as number | undefined) : undefined };
+  } catch (e) {
+    if (isConditionFailure(e)) return { bound: false };
+    throw e;
+  }
+};
+
+export const clearMediaPending = async (code: string, fullURL: string) => {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: table(),
+        Key: { code },
+        UpdateExpression: "REMOVE mediaPendingUntil",
+        ConditionExpression: "fullURL = :u",
+        ExpressionAttributeValues: { ":u": fullURL },
+      })
+    );
+  } catch (e) {
+    if (!isConditionFailure(e)) throw e;
+  }
 };

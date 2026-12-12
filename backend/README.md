@@ -25,6 +25,24 @@
   Add more with `BLOCKED_HOSTS` (comma separated).
 - Request bodies are capped at 4 KB and URLs at 2048 characters; Lambda timeout is 6 s; logs expire after 14 days.
 
+# Reserved codes and instant replies
+- `POST /api/codes/reserve` (bot token only, `{ "count": 1..50 }`) returns `{ codes, expiresAt }`: unbound
+  rows that expire through the table TTL (`reservationExpiresAt`) after 30 days. At most about 200 reservations
+  may be outstanding (unbound, unexpired); past that the route answers `429`. Rate limits: 30/hour, 200/day.
+- `POST /api/shorten` from the bot may add `code` (a reserved code) and `mediaPending: true`. Binding is
+  idempotent for the same link; a code bound to another link, unreserved or expired answers `409`. A bind
+  that expects media sets `mediaPendingUntil` to now + 10 s and clears it once the video is stored.
+- `GET /api/ping` answers `204` without touching DynamoDB, so the bot can warm the Lambda.
+- A crawler or visitor that opens an unbound reserved code (whatever its age) or a link still awaiting media
+  waits at most 4 s, then gets what is stored. The video appears only if it is stored before the 4 s cap and
+  before `mediaPendingUntil`. Every such wait counts against a daily cap of 600 waits (`pending-wait#<day>`
+  in RateLimitsTable); once spent, pending codes answer at once. Pending responses are never cached: the
+  route sends `Cache-Control: no-store`, CloudFront's backend cache policy has `MinTTL: 0`, and no embed is
+  saved while media is pending.
+- Cost: waits add no invocations. The cap bounds them at 600 x 4 s x 0.25 GB = 600 GB-s a day,
+  18,000 GB-s a month: inside Lambda's 400,000 GB-s free allowance, and about $0.30 at list price without it.
+  Polling uses provisioned RCU, so it adds no charge.
+
 # Scrubbing stored links
 - `POST /shorten` stores only canonical links: X and Instagram posts are rebuilt from their ids, other X and Instagram links are stored with query and fragment removed, and other hosts have known tracking parameters removed. To clean rows stored earlier, run the owner-only script with the table env set: `npm run build && node scripts/scrub-stored-urls.mjs`.
 - It is a dry run that prints counts only (never URLs). Add `--apply` to rewrite changed rows in place (short codes keep working, cached embeds are cleared) and `--apply --resolve-shares` to also resolve Instagram `/share/` rows once; otherwise those are only flagged.
@@ -83,8 +101,9 @@ Target: stay inside AWS always-free allowances (hard $1/month), even under a flo
 
   Sizing: an item is the URL (up to 2 KB) plus a stored embed (up to about 5 KB), and a write costs 1 WCU per
   KB, so a click (UpdateItem) costs 1 to 7 WCU: 11 WCU is at least 1.5 clicks/s sustained in the worst case
-  and about 10/s typically, with 300 s of burst credit on top. A crawler hit is one eventually consistent
-  GetItem (at most 1 RCU), so 14 RCU is 14 crawler hits/s. Embed saves are capped at 300 a day by the
+  and about 10/s typically, with 300 s of burst credit on top. A crawler hit is one strongly consistent
+  GetItem (at most 2 RCU), so 14 RCU is 7 crawler hits/s. A hit on a pending code polls every 250 ms for at
+  most 4 s (at most 17 reads); the SDK error from a throttled poll is swallowed and the last row is kept. Embed saves are capped at 300 a day by the
   fetch budget. The index is keys-only and is only written when a link is created. RateLimitsTable takes two
   small UpdateItems per `/shorten` (about 4 shortens/s at 8 WCU) and one conditional UpdateItem per embed
   fetch. The spare 4 RCU / 3 WCU keeps the total under the free limit. Exhausted capacity returns `503` with
