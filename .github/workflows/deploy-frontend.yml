@@ -78,9 +78,9 @@ jobs:
         working-directory: frontend/build
         run: |
           aws s3 sync static "s3://$SITE_BUCKET/static" --delete --cache-control "public, max-age=31536000, immutable"
-          aws s3 sync docs "s3://$SITE_BUCKET/docs" --delete --cache-control "public, max-age=86400"
-          aws s3 sync . "s3://$SITE_BUCKET" --exclude "static/*" --exclude "docs/*" --exclude "index.html" --delete --cache-control "public, max-age=86400"
-          aws s3 cp index.html "s3://$SITE_BUCKET/index.html" --cache-control "public, max-age=300"
+          aws s3 sync docs "s3://$SITE_BUCKET/docs" --delete --cache-control "public, max-age=86400, s-maxage=31536000"
+          aws s3 sync . "s3://$SITE_BUCKET" --exclude "static/*" --exclude "docs/*" --exclude "index.html" --delete --cache-control "public, max-age=86400, s-maxage=31536000"
+          aws s3 cp index.html "s3://$SITE_BUCKET/index.html" --cache-control "public, max-age=300, s-maxage=31536000"
       - name: Publish router
         run: |
           etag=$(aws cloudfront describe-function --name "$ROUTER_FUNCTION_NAME" --stage DEVELOPMENT --query ETag --output text)
