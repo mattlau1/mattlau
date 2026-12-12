@@ -49,9 +49,12 @@ Behaviours that route to this origin (`/r/*`, `/shorten`, `/clicks/*`, `/`):
   It forwards every viewer header except `Host` (a Function URL needs its own host) plus the
   CloudFront viewer-location headers, including `CloudFront-Viewer-Address` and `User-Agent`
   (needed for crawler detection).
-- Cache policy `Managed-CachingDisabled` (min TTL 0). Every response carries `Cache-Control: no-store`, but a
-  policy with a minimum TTL above 0 (such as `Managed-CachingOptimized`, 1 s) caches anyway, and its key ignores
-  `User-Agent`, so a crawler's HTML could be served to a browser.
+- Cache policy `Managed-CachingOptimized` on every behaviour (the Free plan allows no custom policies). Its key
+  is the path only and its minimum TTL is 1 s, so CloudFront may reuse a response for up to 1 s despite
+  `Cache-Control: no-store`. The router sends crawlers to `/r/<code>/` and everyone else to `/r/<code>`; both
+  match `GET /r/:code`, so a crawler's HTML and a browser's 302 never share a cache key. Only GET and HEAD are
+  cached, so `POST /shorten` and its per-IP 429 are never replayed to another viewer. Cached `/clicks/:code` and
+  redirects can be up to 1 s stale, and clicks served from cache are not counted.
 - All HTTP methods allowed for `/shorten`. With OAC, POST bodies must be signed: the browser must send the
   SHA-256 hex digest of the body in the `x-amz-content-sha256` header.
 - Map a 429 from the origin (kill switch engaged) to a friendly error page.
