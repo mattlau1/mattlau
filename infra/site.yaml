@@ -30,14 +30,6 @@ Parameters:
   GitHubOidcProviderArn:
     Type: String
     Default: ""
-  BackendPerIpLimit:
-    Type: Number
-    Default: 50
-    MinValue: 10
-  BackendGlobalLimit:
-    Type: Number
-    Default: 100
-    MinValue: 10
   SitePerIpLimit:
     Type: Number
     Default: 1000
@@ -190,124 +182,8 @@ Resources:
         CloudWatchMetricsEnabled: true
         MetricName: !Sub "${AWS::StackName}-acl"
       Rules:
-        - Name: backend-per-ip
-          Priority: 0
-          Action:
-            Block: {}
-          VisibilityConfig:
-            SampledRequestsEnabled: true
-            CloudWatchMetricsEnabled: true
-            MetricName: backend-per-ip
-          Statement:
-            RateBasedStatement:
-              Limit: !Ref BackendPerIpLimit
-              EvaluationWindowSec: 300
-              AggregateKeyType: IP
-              ScopeDownStatement:
-                NotStatement:
-                  Statement:
-                    OrStatement:
-                      Statements:
-                        - ByteMatchStatement:
-                            SearchString: "."
-                            PositionalConstraint: CONTAINS
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /projects/
-                            PositionalConstraint: STARTS_WITH
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /about
-                            PositionalConstraint: EXACTLY
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /shorten
-                            PositionalConstraint: EXACTLY
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /
-                            PositionalConstraint: EXACTLY
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-        - Name: backend-global
-          Priority: 1
-          Action:
-            Block: {}
-          VisibilityConfig:
-            SampledRequestsEnabled: true
-            CloudWatchMetricsEnabled: true
-            MetricName: backend-global
-          Statement:
-            RateBasedStatement:
-              Limit: !Ref BackendGlobalLimit
-              EvaluationWindowSec: 300
-              AggregateKeyType: CONSTANT
-              ScopeDownStatement:
-                NotStatement:
-                  Statement:
-                    OrStatement:
-                      Statements:
-                        - ByteMatchStatement:
-                            SearchString: "."
-                            PositionalConstraint: CONTAINS
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /projects/
-                            PositionalConstraint: STARTS_WITH
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /about
-                            PositionalConstraint: EXACTLY
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /shorten
-                            PositionalConstraint: EXACTLY
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
-                        - ByteMatchStatement:
-                            SearchString: /
-                            PositionalConstraint: EXACTLY
-                            FieldToMatch:
-                              UriPath: {}
-                            TextTransformations:
-                              - Priority: 0
-                                Type: NONE
         - Name: site-per-ip
-          Priority: 2
+          Priority: 0
           Action:
             Block: {}
           VisibilityConfig:
