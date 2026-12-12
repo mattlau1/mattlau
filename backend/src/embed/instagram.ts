@@ -60,19 +60,20 @@ const parseContextJson = (html: string): EmbedData | undefined => {
     if (!image && !videoUrl) return undefined;
 
     const caption = media.edge_media_to_caption?.edges?.[0]?.node?.text;
-    return {
+    const embed: EmbedData = {
       platform: "instagram",
       title: `@${username}`,
       description: truncate(typeof caption === "string" ? caption : "", DESCRIPTION_CHARS),
-      image,
-      video: videoUrl
-        ? {
-            url: videoUrl,
-            width: acceptDimension(media.dimensions?.width, 720),
-            height: acceptDimension(media.dimensions?.height, 1280),
-          }
-        : undefined,
     };
+    if (image) embed.image = image;
+    if (videoUrl) {
+      embed.video = {
+        url: videoUrl,
+        width: acceptDimension(media.dimensions?.width, 720),
+        height: acceptDimension(media.dimensions?.height, 1280),
+      };
+    }
+    return embed;
   } catch (_) {
     return undefined;
   }
