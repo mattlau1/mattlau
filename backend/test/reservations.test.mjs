@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import express from "express";
 import { doc } from "../dist/dynamo.js";
 import { bindReservedCode, reserveHandler, MAX_RESERVE_COUNT, RESERVATION_TTL_SECONDS } from "../dist/reservations.js";
-import { bindCode } from "../dist/shortUrls.js";
+import { bindCode, getLinkForCrawler } from "../dist/shortUrls.js";
 import { shortenHandler } from "../dist/shortenHandler.js";
 import { resolveCrawlerResponse, resolveVisitorTarget } from "../dist/embed/resolveCrawler.js";
 import { createRedirectRouter } from "../dist/routes/redirect.js";
-import { MEDIA_PENDING_MS } from "../dist/pendingLink.js";
+import { LIVE_WAIT_TIMING, MEDIA_PENDING_MS } from "../dist/pendingLink.js";
 import shortenerModule from "../dist/routes/shortener.js";
 
 const shortenerRoutes = shortenerModule.default;
@@ -141,6 +141,22 @@ test("the first bind of a reservation releases one outstanding slot; a refused b
   const refused = recordingBindStore({ bound: false });
   await bindReservedCode(refused.store, CODE, POST, { video: VIDEO }, true, T0);
   assert.deepEqual(refused.ops, [["bind", MEDIA_PENDING_MS]]);
+});
+
+test("rebinding the same URL with mediaPending keeps mediaPendingUntil and releases nothing", async (t) => {
+  const rebind = recordingBindStore({ bound: true });
+  await bindReservedCode(rebind.store, CODE, POST, {}, true, T0);
+  assert.deepEqual(rebind.ops, [["bind", MEDIA_PENDING_MS]]);
+
+  process.env.SHORT_URLS_TABLE = "links";
+  const sent = [];
+  t.mock.method(doc, "send", async (command) => {
+    sent.push(command.input);
+    return { Attributes: { code: CODE, reservedAt: T0 - 1000, fullURL: POST, mediaPendingUntil: T0 + 2000 } };
+  });
+  assert.deepEqual(await bindCode(CODE, POST, T0 + MEDIA_PENDING_MS, T0), { bound: true, firstBindOfReservedAt: undefined });
+  assert.match(sent[0].UpdateExpression, /mediaPendingUntil = :pendingUntil/);
+  assert.doesNotMatch(sent[0].UpdateExpression.split("REMOVE")[1], /mediaPendingUntil/);
 });
 
 test("bindCode only binds an open reservation or rebinds the same URL", async (t) => {
@@ -305,17 +321,99 @@ test("the reserve route is bot-only", async (t) => {
   assert.equal(send.mock.callCount(), 0);
 });
 
-test("CloudFront honours backend no-store: the backend behaviour uses a policy with MinTTL 0", () => {
+test("CloudFront never caches backend responses: the backend behaviour uses the managed CachingDisabled policy and forwards all viewer values", () => {
   const template = readFileSync(new URL("../../infra/site.yaml", import.meta.url), "utf8");
-  const policy = template.slice(template.indexOf("  BackendCachePolicy:"), template.indexOf("  Distribution:"));
-  assert.match(policy, /MinTTL: 0\n/);
+  assert.doesNotMatch(template, /AWS::CloudFront::CachePolicy/);
   const defaultBehaviour = template.slice(template.indexOf("DefaultCacheBehavior:"), template.indexOf("CacheBehaviors:"));
   assert.match(defaultBehaviour, /TargetOriginId: backend/);
-  assert.match(defaultBehaviour, /CachePolicyId: !Ref BackendCachePolicy/);
+  assert.match(defaultBehaviour, /CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad\n/);
+  assert.match(defaultBehaviour, /OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac\n/);
+  assert.match(defaultBehaviour, /AllowedMethods: \[GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE\]/);
 });
 
 test("reservations expire through the short-links table TTL", () => {
   const config = readFileSync(new URL("../serverless.yml", import.meta.url), "utf8");
   const table = config.slice(config.indexOf("    ShortUrlsTable:"), config.indexOf("    RateLimitsTable:"));
   assert.match(table, /TimeToLiveSpecification:\n\s+AttributeName: reservationExpiresAt\n\s+Enabled: true/);
+});
+
+const THROTTLE = () => Object.assign(new Error("slow down"), { name: "ProvisionedThroughputExceededException" });
+
+const scriptedLoads = (store, script) => {
+  const reads = [];
+  const loadLink = async (code, options) => {
+    reads.push({ consistent: options.consistent, atMs: store.nowMs - T0 });
+    const step = script(reads.length, store);
+    if (step instanceof Error) throw step;
+    return store.read();
+  };
+  return { reads, loadLink };
+};
+
+test("the first read is strongly consistent and later polls are eventually consistent every 500 ms up to the 4 s cap", async (t) => {
+  const cold = new FakeLinkStore();
+  const { reads, loadLink } = scriptedLoads(cold, () => undefined);
+  const { deps } = waitDeps(cold, { loadLink, waitTiming: LIVE_WAIT_TIMING });
+  assert.deepEqual(await resolveCrawlerResponse(CODE, deps), { kind: "redirect", url: undefined, pending: true });
+  assert.equal(LIVE_WAIT_TIMING.pollMs, 500);
+  assert.deepEqual(
+    reads,
+    Array.from({ length: 1 + LIVE_WAIT_TIMING.capMs / 500 }, (_, i) => ({ consistent: i === 0, atMs: i * 500 }))
+  );
+
+  process.env.SHORT_URLS_TABLE = "links";
+  const sent = [];
+  t.mock.method(doc, "send", async (command) => {
+    sent.push(command.input);
+    return {};
+  });
+  await getLinkForCrawler(CODE);
+  await getLinkForCrawler(CODE, { consistent: false });
+  assert.deepEqual(sent.map((input) => input.ConsistentRead), [true, false]);
+});
+
+test("a throttled first read waits for the bind and then serves the link", async () => {
+  const store = new FakeLinkStore();
+  const { reads, loadLink } = scriptedLoads(store, (n, s) => {
+    if (n === 1) return THROTTLE();
+    if (s.nowMs - T0 >= 1000) s.apply({ kind: "bind", url: POST }, s.nowMs);
+  });
+  const { deps, calls } = waitDeps(store, { loadLink, waitTiming: LIVE_WAIT_TIMING });
+  const response = await resolveCrawlerResponse(CODE, deps);
+  assert.equal(response.pending, undefined);
+  assert.equal(response.kind === "html" ? response.fullURL : response.url, POST);
+  assert.equal(calls.waits, 1);
+  assert.deepEqual(reads.at(-1), { consistent: false, atMs: 1000 });
+});
+
+test("reads throttled until the cap answer a pending redirect at 4 s", async () => {
+  const store = new FakeLinkStore();
+  store.apply({ kind: "bind", url: POST }, T0 - 1000);
+  const { reads, loadLink } = scriptedLoads(store, () => THROTTLE());
+  const { deps, calls } = waitDeps(store, { loadLink, waitTiming: LIVE_WAIT_TIMING });
+  assert.deepEqual(await resolveCrawlerResponse(CODE, deps), { kind: "redirect", url: undefined, pending: true });
+  assert.equal(store.nowMs - T0, LIVE_WAIT_TIMING.capMs);
+  assert.equal(calls.waits, 1);
+  assert.equal(reads.length, 1 + LIVE_WAIT_TIMING.capMs / LIVE_WAIT_TIMING.pollMs);
+});
+
+test("a throttled poll keeps waiting on the last row it saw", async () => {
+  const store = new FakeLinkStore();
+  const { loadLink } = scriptedLoads(store, (n, s) => {
+    if (n === 2) return THROTTLE();
+    if (n === 3) s.apply({ kind: "bind", url: POST }, s.nowMs);
+  });
+  const { deps } = waitDeps(store, { loadLink, waitTiming: LIVE_WAIT_TIMING });
+  const response = await resolveCrawlerResponse(CODE, deps);
+  assert.equal(response.pending, undefined);
+  assert.equal(response.kind === "html" ? response.fullURL : response.url, POST);
+  assert.equal(store.nowMs - T0, 1000);
+});
+
+test("a first read failing for another reason answers as an unknown code at once", async () => {
+  const store = new FakeLinkStore();
+  const { loadLink } = scriptedLoads(store, () => new Error("boom"));
+  const { deps, calls } = waitDeps(store, { loadLink, waitTiming: LIVE_WAIT_TIMING });
+  assert.deepEqual(await resolveCrawlerResponse(CODE, deps), { kind: "redirect", url: undefined });
+  assert.deepEqual(calls, { sleeps: 0, waits: 0, loads: 0 });
 });

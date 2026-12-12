@@ -5,7 +5,7 @@ import { renderEmbedPage, renderYouTubePage } from "./renderPage";
 import { fetchTikTok } from "./tiktok";
 import { acceptSignedMediaUrl, acceptVideoDimensions } from "./signedMediaUrl";
 import { CrawlerResponse, EmbedData, EmbedDeps, LinkRecord, PostRef, StoredEmbed } from "./types";
-import { isAwaitingBinding, isAwaitingMedia, isPending, LIVE_WAIT_TIMING, realSleep, WaitClock, waitWhile } from "../pendingLink";
+import { firstObservation, isAwaitingBinding, isAwaitingMedia, LIVE_WAIT_TIMING, mustWait, realSleep, WaitClock, waitWhile } from "../pendingLink";
 import { fetchX } from "./x";
 import { fetchYouTube } from "./youtube";
 
@@ -81,14 +81,14 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, opti
   const timing = deps.waitTiming ?? LIVE_WAIT_TIMING;
   const clock: WaitClock = { nowMs: () => deps.nowMs(), sleep: deps.sleep ?? realSleep };
   const startMs = deps.nowMs();
-  const reload = () => deps.loadLink(code);
-  const first = await reload().catch(() => undefined);
-  const deadlineMs = isPending(first, startMs) && (await mayWait(deps, startMs)) ? startMs + Math.min(timing.capMs, timing.responseBudgetMs) : startMs;
+  const load = deps.loadLink.bind(deps);
+  const first = await firstObservation(load, code);
+  const deadlineMs = mustWait(first, startMs) && (await mayWait(deps, startMs)) ? startMs + Math.min(timing.capMs, timing.responseBudgetMs) : startMs;
 
-  const binding = await waitWhile(first, reload, (row, now) => isAwaitingBinding(row, now), deadlineMs, clock, timing.pollMs);
+  const binding = await waitWhile(first, load, code, (row, now) => isAwaitingBinding(row, now), deadlineMs, clock, timing.pollMs);
   const link = binding.row;
   if (!link || link.fullURL === undefined) {
-    return markPending({ kind: "redirect", url: undefined }, isAwaitingBinding(link, deps.nowMs()));
+    return markPending({ kind: "redirect", url: undefined }, binding.stillWaiting);
   }
   const fullURL = link.fullURL;
 
@@ -98,7 +98,7 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, opti
   const cached = link.embed !== undefined && (link.embedExpiresAt ?? 0) > Math.floor(deps.nowMs() / 1000);
   const fresh = cached ? undefined : fetchFresh(post, deps, startMs + timing.responseBudgetMs);
 
-  const media = await waitWhile(link, reload, (row, now) => isAwaitingMedia(row, now), deadlineMs, clock, timing.pollMs);
+  const media = await waitWhile({ row: link, throttled: false }, load, code, (row, now) => isAwaitingMedia(row, now), deadlineMs, clock, timing.pollMs);
   const latest = media.row?.fullURL === fullURL ? media.row : link;
   const finalLink: LinkRecord = { ...latest, fullURL };
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
@@ -123,9 +123,9 @@ export const resolveVisitorTarget = async (
   const timing = deps.waitTiming ?? LIVE_WAIT_TIMING;
   const clock: WaitClock = { nowMs: () => deps.nowMs(), sleep: deps.sleep ?? realSleep };
   const startMs = deps.nowMs();
-  const reload = () => deps.loadLink(code);
-  const first = await reload().catch(() => undefined);
-  if (!isAwaitingBinding(first, startMs) || !(await mayWait(deps, startMs))) return undefined;
-  const binding = await waitWhile(first, reload, (row, now) => isAwaitingBinding(row, now), startMs + Math.min(timing.capMs, timing.responseBudgetMs), clock, timing.pollMs);
+  const load = deps.loadLink.bind(deps);
+  const first = await firstObservation(load, code);
+  if (!(first.throttled || isAwaitingBinding(first.row, startMs)) || !(await mayWait(deps, startMs))) return undefined;
+  const binding = await waitWhile(first, load, code, (row, now) => isAwaitingBinding(row, now), startMs + Math.min(timing.capMs, timing.responseBudgetMs), clock, timing.pollMs);
   return binding.row?.fullURL === undefined ? undefined : recordClick(code);
 };

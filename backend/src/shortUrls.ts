@@ -2,6 +2,7 @@ import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/li
 import randomWords from "random-words";
 import { doc, isConditionFailure, requireEnv } from "./dynamo";
 import type { LinkRow, StoredEmbed } from "./embed/types";
+import type { ReadOptions } from "./pendingLink";
 import type { BindOutcome } from "./reservations";
 import { RESERVATION_TTL_SECONDS } from "./reservations";
 import type { AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
@@ -120,14 +121,14 @@ export const getClicks = async (code: string) => {
   return res.Item ? (res.Item.clicks as number) : undefined;
 };
 
-export const getLinkForCrawler = async (code: string) => {
+export const getLinkForCrawler = async (code: string, options: ReadOptions = { consistent: true }) => {
   const res = await doc.send(
     new GetCommand({
       TableName: table(),
       Key: { code },
       ProjectionExpression:
         "fullURL, embed, embedExpiresAt, videoUrl, videoWidth, videoHeight, imageUrl, reservedAt, reservationExpiresAt, mediaPendingUntil",
-      ConsistentRead: true,
+      ConsistentRead: options.consistent,
     })
   );
   return res.Item as LinkRow | undefined;

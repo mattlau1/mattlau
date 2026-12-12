@@ -1,4 +1,4 @@
-import type { WaitTiming } from "../pendingLink";
+import type { ReadOptions, WaitTiming } from "../pendingLink";
 
 export type Platform = "instagram" | "x" | "tiktok" | "youtube";
 
@@ -42,7 +42,7 @@ export type LinkRow = Omit<LinkRecord, "fullURL"> & {
 };
 
 export interface EmbedDeps {
-  loadLink(code: string): Promise<LinkRow | undefined>;
+  loadLink(code: string, options: ReadOptions): Promise<LinkRow | undefined>;
   sleep?(ms: number): Promise<void>;
   consumeWaitBudget?(nowMs: number): Promise<boolean>;
   waitTiming?: WaitTiming;

@@ -18,6 +18,7 @@ const ALLOWED_LOG_LINES = [
   "console.error(label, e?.name)",
   'console.warn("reserved code ignored", "not-bot")',
   'console.warn("media pending ignored", "no-code")',
+  'console.warn("crawler served before link finished", crawlerResponse.kind)',
   "console.log(`Listening on ${port}`)",
   'console.error("Usage: node scripts/scrub-stored-urls.mjs [--apply] [--resolve-shares]")',
   'console.error("--resolve-shares needs --apply")',

@@ -42,6 +42,7 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
       const userAgent = req.get("user-agent");
       if (isCrawler(userAgent)) {
         const crawlerResponse = await resolveCrawlerResponse(shortenedURL, embedDeps, { youtube: isDiscordbot(userAgent) });
+        if (crawlerResponse.pending) console.warn("crawler served before link finished", crawlerResponse.kind);
         if (crawlerResponse.kind === "html") {
           const discordRedirect = isDiscordbot(userAgent) ? discordRedirectTarget(crawlerResponse) : undefined;
           if (discordRedirect) {

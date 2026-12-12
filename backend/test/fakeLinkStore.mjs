@@ -19,6 +19,7 @@ export class FakeLinkStore {
 
   apply(op, nowMs) {
     const row = this.row;
+    if (row === undefined) return false;
     if (op.kind === "bind") {
       const open = row.fullURL === undefined && row.reservationExpiresAt > Math.floor(nowMs / 1000);
       if (row.reservedAt === undefined || !(row.fullURL === op.url || open)) return false;

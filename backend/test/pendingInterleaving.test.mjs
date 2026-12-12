@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { resolveCrawlerResponse } from "../dist/embed/resolveCrawler.js";
 import { bindReservedCode } from "../dist/reservations.js";
 import { acceptSignedMediaUrl } from "../dist/embed/signedMediaUrl.js";
-import { MEDIA_PENDING_MS } from "../dist/pendingLink.js";
+import { isPending, LIVE_WAIT_TIMING, MEDIA_PENDING_MS } from "../dist/pendingLink.js";
 import { fixture, okResponse } from "./embedHelpers.mjs";
 import { FakeLinkStore, CODE, T0 } from "./fakeLinkStore.mjs";
 
-const TIMING = { pollMs: 1000, capMs: 4000, responseBudgetMs: 5000 };
+const TIMING = LIVE_WAIT_TIMING;
 const WAIT_LIMIT_MS = Math.min(TIMING.capMs, TIMING.responseBudgetMs);
 const MAX_READS = 1 + WAIT_LIMIT_MS / TIMING.pollMs;
 const POST = "https://www.instagram.com/p/CuE2WNQs6vH/";
@@ -61,6 +61,29 @@ const SCENARIOS = {
   "reserved code never bound": [],
 };
 
+const THIRTY_ONE_DAYS_MS = 31 * 24 * 60 * 60 * 1000;
+
+const INITIAL_STATES = {
+  "open reservation": { make: () => new FakeLinkStore(), rivalSlots: SLOTS },
+  "unknown code": {
+    make: () => {
+      const store = new FakeLinkStore();
+      store.row = undefined;
+      return store;
+    },
+    rivalSlots: [NEVER],
+  },
+  "expired reservation": { make: () => new FakeLinkStore({ reservedAt: T0 - THIRTY_ONE_DAYS_MS }), rivalSlots: [NEVER] },
+  "bound elsewhere": {
+    make: () => {
+      const store = new FakeLinkStore();
+      CALLS.rival.forEach((op) => store.apply(op, PRE_TIMES[PRE_LONG] - 1000));
+      return store;
+    },
+    rivalSlots: [NEVER],
+  },
+};
+
 const nonDecreasingAssignments = function* (count, from = 0) {
   if (count === 0) {
     yield [];
@@ -71,8 +94,8 @@ const nonDecreasingAssignments = function* (count, from = 0) {
   }
 };
 
-const runCase = async (calls, slots, rivalSlot, waitBudget) => {
-  const store = new FakeLinkStore();
+const runCase = async (makeStore, calls, slots, rivalSlot, waitBudget) => {
+  const store = makeStore();
   const steps = [];
   let index = 0;
   calls.forEach((ops, call) => ops.forEach((op) => steps.push({ op, call, slot: slots[index++] })));
@@ -85,7 +108,7 @@ const runCase = async (calls, slots, rivalSlot, waitBudget) => {
       if (failedCalls.has(step.call)) continue;
       if (step.op.kind === "bind" && !(step.call in store.pendingBeforeCall)) {
         store.pendingBeforeCall[step.call] =
-          store.row.fullURL === undefined ? nowMs + (step.op.pendingOffset ?? -Infinity) : store.row.mediaPendingUntil ?? -Infinity;
+          store.row?.fullURL === undefined ? nowMs + (step.op.pendingOffset ?? -Infinity) : store.row?.mediaPendingUntil ?? -Infinity;
       }
       if (!store.apply(step.op, nowMs)) failedCalls.add(step.call);
     }
@@ -94,11 +117,16 @@ const runCase = async (calls, slots, rivalSlot, waitBudget) => {
   applySlot(PRE, PRE_TIMES[PRE]);
 
   let reads = 0;
+  let firstRead;
+  let lastRead;
   let waitCalls = 0;
   const sleeps = [];
   const deps = {
     loadLink: async () => {
       const row = store.read();
+      const read = { row, atMs: store.nowMs };
+      firstRead ??= read;
+      lastRead = read;
       applySlot(reads, store.nowMs);
       reads += 1;
       return row;
@@ -121,13 +149,13 @@ const runCase = async (calls, slots, rivalSlot, waitBudget) => {
     timeoutMs: 3000,
   };
   const response = await resolveCrawlerResponse(CODE, deps);
-  return { store, response, reads, waitCalls, sleeps, elapsed: store.nowMs - T0 };
+  return { store, response, reads, waitCalls, sleeps, firstRead, lastRead, elapsed: store.nowMs - T0 };
 };
 
 const responseUrl = (response) => (response.kind === "html" ? response.fullURL : response.url);
 
 const checkProperties = (label, calls, result, waitBudget) => {
-  const { store, response, waitCalls, elapsed, sleeps } = result;
+  const { store, response, waitCalls, elapsed, sleeps, firstRead, lastRead } = result;
   const videoCall = calls.indexOf(CALLS.videoBind);
   const storedAt = store.videoStoredAt;
   const mediaPendingUntil = (videoCall === -1 ? undefined : store.pendingBeforeCall[videoCall]) ?? -Infinity;
@@ -138,6 +166,7 @@ const checkProperties = (label, calls, result, waitBudget) => {
     assert.ok(response.html.includes("clip.mp4"), `${label}: (a) wrong video`);
   }
 
+  if (isPending(lastRead.row, lastRead.atMs)) assert.equal(response.pending, true, `${label}: (b) last read pending but response not marked pending`);
   if (response.pending) assert.equal(store.saved.length, 0, `${label}: (b) pending response was cached`);
   assert.ok(store.saved.length <= 1, `${label}: (b) saved ${store.saved.length} times`);
 
@@ -149,21 +178,27 @@ const checkProperties = (label, calls, result, waitBudget) => {
   assert.ok(sleeps.every((ms) => ms > 0 && ms <= TIMING.pollMs), `${label}: (e) sleeps ${sleeps}`);
   assert.ok(waitCalls <= 1, `${label}: wait budget consumed ${waitCalls} times`);
   if (!waitBudget) assert.equal(elapsed, 0, `${label}: waited without budget`);
+  if (!isPending(firstRead.row, firstRead.atMs)) {
+    assert.equal(elapsed, 0, `${label}: (d) waited ${elapsed} ms on a code that was not pending`);
+    assert.equal(waitCalls, 0, `${label}: (d) spent wait budget on a code that was not pending`);
+  }
 };
 
-test("interleaving: video appears when stored before the 4 s cap and before mediaPendingUntil; nothing pending is cached; one URL per code; wait stays under 4 s", async () => {
+test("interleaving from an open, unknown, expired or elsewhere-bound code: video appears when stored before the 4 s cap and before mediaPendingUntil; nothing pending is cached or served unmarked; one URL per code; a code not pending at first read never waits; wait stays under 4 s", async () => {
   let cases = 0;
   let videoGuaranteed = 0;
-  for (const [name, calls] of Object.entries(SCENARIOS)) {
-    const opCount = calls.reduce((n, ops) => n + ops.length, 0);
-    for (const slots of nonDecreasingAssignments(opCount)) {
-      for (const rivalSlot of SLOTS) {
-        for (const waitBudget of [true, false]) {
-          const label = `${name} | ops at ${slots.join(",")} | rival at ${rivalSlot} | budget ${waitBudget}`;
-          const result = await runCase(calls, slots, rivalSlot, waitBudget);
-          checkProperties(label, calls, result, waitBudget);
-          cases += 1;
-          if (result.response.kind === "html" && result.response.html.includes("clip.mp4")) videoGuaranteed += 1;
+  for (const [initial, { make, rivalSlots }] of Object.entries(INITIAL_STATES)) {
+    for (const [name, calls] of Object.entries(SCENARIOS)) {
+      const opCount = calls.reduce((n, ops) => n + ops.length, 0);
+      for (const slots of nonDecreasingAssignments(opCount)) {
+        for (const rivalSlot of rivalSlots) {
+          for (const waitBudget of [true, false]) {
+            const label = `${initial} | ${name} | ops at ${slots.join(",")} | rival at ${rivalSlot} | budget ${waitBudget}`;
+            const result = await runCase(make, calls, slots, rivalSlot, waitBudget);
+            checkProperties(label, calls, result, waitBudget);
+            cases += 1;
+            if (result.response.kind === "html" && result.response.html.includes("clip.mp4")) videoGuaranteed += 1;
+          }
         }
       }
     }

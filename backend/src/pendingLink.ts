@@ -7,7 +7,7 @@ export interface WaitTiming {
 }
 
 export const LIVE_WAIT_TIMING: WaitTiming = {
-  pollMs: 250,
+  pollMs: 500,
   capMs: 4000,
   responseBudgetMs: 5000,
 };
@@ -31,28 +31,57 @@ export const isAwaitingMedia = (row: LinkRow | undefined, nowMs: number) =>
 export const isPending = (row: LinkRow | undefined, nowMs: number) =>
   isAwaitingBinding(row, nowMs) || isAwaitingMedia(row, nowMs);
 
+export interface ReadOptions {
+  consistent: boolean;
+}
+
+export type LoadLink = (code: string, options: ReadOptions) => Promise<LinkRow | undefined>;
+
+export interface Observation {
+  row: LinkRow | undefined;
+  throttled: boolean;
+}
+
+const THROTTLE_ERRORS = new Set(["ProvisionedThroughputExceededException", "ThrottlingException", "RequestLimitExceeded"]);
+
+export const isThrottle = (e: unknown) => THROTTLE_ERRORS.has((e as { name?: string } | undefined)?.name ?? "");
+
+export const firstObservation = (load: LoadLink, code: string): Promise<Observation> =>
+  load(code, { consistent: true }).then(
+    (row) => ({ row, throttled: false }),
+    (e) => ({ row: undefined, throttled: isThrottle(e) })
+  );
+
+const pollObservation = (load: LoadLink, code: string, previous: Observation): Promise<Observation> =>
+  load(code, { consistent: false }).then(
+    (row) => ({ row, throttled: false }),
+    () => previous
+  );
+
+export const mustWait = (observation: Observation, nowMs: number) => observation.throttled || isPending(observation.row, nowMs);
+
 export interface WaitResult {
   row: LinkRow | undefined;
   stillWaiting: boolean;
 }
 
 export const waitWhile = async (
-  first: LinkRow | undefined,
-  reload: () => Promise<LinkRow | undefined>,
+  first: Observation,
+  load: LoadLink,
+  code: string,
   stillWaiting: (row: LinkRow | undefined, nowMs: number) => boolean,
   deadlineMs: number,
   clock: WaitClock,
   pollMs: number
 ): Promise<WaitResult> => {
-  let row = first;
-  while (stillWaiting(row, clock.nowMs())) {
+  let observation = first;
+  while (observation.throttled || stillWaiting(observation.row, clock.nowMs())) {
     const remaining = deadlineMs - clock.nowMs();
-    if (remaining <= 0) return { row, stillWaiting: true };
+    if (remaining <= 0) return { row: observation.row, stillWaiting: true };
     await clock.sleep(Math.min(pollMs, remaining));
-    const previous = row;
-    row = await reload().catch(() => previous);
+    observation = await pollObservation(load, code, observation);
   }
-  return { row, stillWaiting: false };
+  return { row: observation.row, stillWaiting: false };
 };
 
 export const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
