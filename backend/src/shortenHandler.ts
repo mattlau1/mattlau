@@ -2,6 +2,8 @@ import { Request, Response } from "express";
 import { CanonicalResult } from "./canonicalUrl";
 import { parsePost } from "./embed/parsePost";
 import { acceptSignedMediaUrl, acceptVideoDimensions, AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
+import { isValidCode } from "./code";
+import { bindReservedCode, BindStore } from "./reservations";
 
 export interface ShortenDeps {
   canonicalise: (input: string) => Promise<CanonicalResult>;
@@ -9,6 +11,8 @@ export interface ShortenDeps {
   createShortUrl: (code: string, fullURL: string, media?: RequestedMedia) => Promise<boolean>;
   saveMediaUrl?: (code: string, kind: MediaKind, media: AcceptedMediaUrl) => Promise<boolean>;
   generateCode: () => string;
+  bindStore?: BindStore;
+  nowMs?: () => number;
   nowSeconds?: () => number;
   maxCodeAttempts?: number;
 }
@@ -19,6 +23,26 @@ export const REJECTION_MESSAGES = {
   "instagram-mirror": "Instagram mirror links are not supported. Paste the instagram.com post link instead.",
   "invalid-post": "That X or Instagram link is not a post link. Paste a link to a single post instead.",
 } as const;
+
+export const BIND_REFUSED_MESSAGE = "That code is not an open reservation and is not already bound to this link.";
+
+type ReservedCodeRequest = { kind: "none" } | { kind: "invalid" } | { kind: "bind"; code: string; mediaPending: boolean };
+
+const reservedCodeRequest = (req: Request, res: Response): ReservedCodeRequest => {
+  const { code, mediaPending } = req.body;
+  if (code === undefined && mediaPending === undefined) return { kind: "none" };
+  if (res.locals.botAuthenticated !== true) {
+    console.warn("reserved code ignored", "not-bot");
+    return { kind: "none" };
+  }
+  if (code === undefined) {
+    console.warn("media pending ignored", "no-code");
+    return { kind: "none" };
+  }
+  if (typeof code !== "string" || !isValidCode(code)) return { kind: "invalid" };
+  if (mediaPending !== undefined && typeof mediaPending !== "boolean") return { kind: "invalid" };
+  return { kind: "bind", code, mediaPending: mediaPending === true };
+};
 
 const MEDIA_FIELDS = [
   ["video", "videoUrl"],
@@ -67,7 +91,27 @@ export const shortenHandler = (deps: ShortenDeps) => async (req: Request, res: R
   }
 
   const fullURL = canonical.url;
+  const reserved = reservedCodeRequest(req, res);
+  if (reserved.kind === "invalid") {
+    res.sendStatus(400);
+    return;
+  }
   const media = requestedMedia(req, res, fullURL, deps);
+  if (reserved.kind === "bind") {
+    if (!deps.bindStore) {
+      res.sendStatus(501);
+      return;
+    }
+    const mediaPending = reserved.mediaPending && parsePost(fullURL)?.platform === "instagram";
+    const nowMs = deps.nowMs?.() ?? Date.now();
+    const outcome = await bindReservedCode(deps.bindStore, reserved.code, fullURL, media, mediaPending, nowMs);
+    if (!outcome.bound) {
+      res.status(409).send({ error: BIND_REFUSED_MESSAGE });
+      return;
+    }
+    res.send({ url: reserved.code });
+    return;
+  }
   for (let attempt = 0; attempt < (deps.maxCodeAttempts ?? 5); attempt++) {
     const existing = await deps.findCodeByFullURL(fullURL);
     if (existing) {

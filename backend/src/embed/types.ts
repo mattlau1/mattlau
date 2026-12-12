@@ -1,3 +1,5 @@
+import type { ReadOptions, WaitTiming } from "../pendingLink";
+
 export type Platform = "instagram" | "x" | "tiktok" | "youtube";
 
 export interface PostRef {
@@ -32,8 +34,18 @@ export interface LinkRecord {
   embedExpiresAt?: number;
 }
 
+export type LinkRow = Omit<LinkRecord, "fullURL"> & {
+  fullURL?: string;
+  reservedAt?: number;
+  reservationExpiresAt?: number;
+  mediaPendingUntil?: number;
+};
+
 export interface EmbedDeps {
-  loadLink(code: string): Promise<LinkRecord | undefined>;
+  loadLink(code: string, options: ReadOptions): Promise<LinkRow | undefined>;
+  sleep?(ms: number): Promise<void>;
+  consumeWaitBudget?(nowMs: number): Promise<boolean>;
+  waitTiming?: WaitTiming;
   saveEmbed(code: string, embed: StoredEmbed, expiresAtSeconds: number): Promise<void>;
   consumeFetchBudget(nowMs: number): Promise<boolean>;
   fetch: typeof fetch;
@@ -42,5 +54,5 @@ export interface EmbedDeps {
 }
 
 export type CrawlerResponse =
-  | { kind: "html"; html: string; fullURL: string; mediaUrl?: string; playerPage: boolean; platform: Platform }
-  | { kind: "redirect"; url: string | undefined };
+  | { kind: "html"; html: string; fullURL: string; mediaUrl?: string; playerPage: boolean; platform: Platform; pending?: boolean }
+  | { kind: "redirect"; url: string | undefined; pending?: boolean };

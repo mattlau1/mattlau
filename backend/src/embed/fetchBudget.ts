@@ -5,17 +5,21 @@ export const DAILY_FETCH_CAP = 300;
 const SECONDS_PER_DAY = 86400;
 const KEEP_COUNTER_DAYS = 2;
 
-export const budgetKey = (nowMs: number) => `embed-fetch#${new Date(nowMs).toISOString().slice(0, 10)}`;
+export const DAILY_WAIT_CAP = 600;
 
-let exhaustedKey: string | undefined;
+const dayKey = (prefix: string, nowMs: number) => `${prefix}#${new Date(nowMs).toISOString().slice(0, 10)}`;
+
+export const budgetKey = (nowMs: number) => dayKey("embed-fetch", nowMs);
+
+const exhaustedKeys = new Set<string>();
 
 export const resetExhaustedBudget = () => {
-  exhaustedKey = undefined;
+  exhaustedKeys.clear();
 };
 
-export const consumeFetchBudget = async (nowMs: number) => {
-  const key = budgetKey(nowMs);
-  if (exhaustedKey === key) return false;
+export const createDailyBudget = (prefix: string, cap: number) => async (nowMs: number) => {
+  const key = dayKey(prefix, nowMs);
+  if (exhaustedKeys.has(key)) return false;
   try {
     await doc.send(
       new UpdateCommand({
@@ -26,7 +30,7 @@ export const consumeFetchBudget = async (nowMs: number) => {
         ExpressionAttributeNames: { "#count": "count" },
         ExpressionAttributeValues: {
           ":one": 1,
-          ":cap": DAILY_FETCH_CAP,
+          ":cap": cap,
           ":expiresAt": Math.floor(nowMs / 1000) + KEEP_COUNTER_DAYS * SECONDS_PER_DAY,
         },
       })
@@ -34,9 +38,13 @@ export const consumeFetchBudget = async (nowMs: number) => {
     return true;
   } catch (e) {
     if (isConditionFailure(e)) {
-      exhaustedKey = key;
+      exhaustedKeys.add(key);
       return false;
     }
     throw e;
   }
 };
+
+export const consumeFetchBudget = createDailyBudget("embed-fetch", DAILY_FETCH_CAP);
+
+export const consumeWaitBudget = createDailyBudget("pending-wait", DAILY_WAIT_CAP);
