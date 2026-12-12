@@ -49,7 +49,9 @@ Behaviours that route to this origin (`/r/*`, `/shorten`, `/clicks/*`, `/`):
   It forwards every viewer header except `Host` (a Function URL needs its own host) plus the
   CloudFront viewer-location headers, including `CloudFront-Viewer-Address` and `User-Agent`
   (needed for crawler detection).
-- Cache policy `Managed-CachingDisabled`; redirects send `Cache-Control: no-store`.
+- Cache policy `Managed-CachingDisabled` (min TTL 0). Every response carries `Cache-Control: no-store`, but a
+  policy with a minimum TTL above 0 (such as `Managed-CachingOptimized`, 1 s) caches anyway, and its key ignores
+  `User-Agent`, so a crawler's HTML could be served to a browser.
 - All HTTP methods allowed for `/shorten`. With OAC, POST bodies must be signed: the browser must send the
   SHA-256 hex digest of the body in the `x-amz-content-sha256` header.
 - Map a 429 from the origin (kill switch engaged) to a friendly error page.
@@ -67,15 +69,19 @@ Target: stay inside AWS always-free allowances (hard $1/month), even under a flo
 
   | Object | RCU | WCU |
   | --- | --- | --- |
-  | ShortUrlsTable | 12 | 10 |
+  | ShortUrlsTable | 14 | 11 |
   | ShortUrlsTable `fullURL-index` | 4 | 3 |
-  | RateLimitsTable | 5 | 9 |
+  | RateLimitsTable | 3 | 8 |
   | Total (free: 25 / 25) | 21 | 22 |
 
-  Writes cost 1 WCU per KB of item (a click rewrites an item of up to about 2.1 KB, so up to 3 WCU) and the
-  index is only written when a link is created. Spare 4 RCU / 3 WCU covers the embed cache attribute and
-  daily counter item. Exhausted capacity returns `503` with `Retry-After`; the SDK retries once
-  (`AWS_MAX_ATTEMPTS=2`).
+  Sizing: an item is the URL (up to 2 KB) plus a stored embed (up to about 5 KB), and a write costs 1 WCU per
+  KB, so a click (UpdateItem) costs 1 to 7 WCU: 11 WCU is at least 1.5 clicks/s sustained in the worst case
+  and about 10/s typically, with 300 s of burst credit on top. A crawler hit is one eventually consistent
+  GetItem (at most 1 RCU), so 14 RCU is 14 crawler hits/s. Embed saves are capped at 300 a day by the
+  fetch budget. The index is keys-only and is only written when a link is created. RateLimitsTable takes two
+  small UpdateItems per `/shorten` (about 4 shortens/s at 8 WCU) and one conditional UpdateItem per embed
+  fetch. The spare 4 RCU / 3 WCU keeps the total under the free limit. Exhausted capacity returns `503` with
+  `Retry-After` (the embed path falls back to a 302 instead); the SDK retries once (`AWS_MAX_ATTEMPTS=2`).
 - Kill switch: alarms `mattlau-backend-dev-invocations-burst` (at least 120 invocations in 60 s) and
   `mattlau-backend-dev-invocations-sustained` (at least 250 invocations in 3600 s) invoke the
   `killSwitch` Lambda, which sets the backend's reserved concurrency to 0 (Function URL then answers 429).

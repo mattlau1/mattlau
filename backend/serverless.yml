@@ -190,8 +190,8 @@ resources:
       Properties:
         BillingMode: PROVISIONED
         ProvisionedThroughput:
-          ReadCapacityUnits: 12
-          WriteCapacityUnits: 10
+          ReadCapacityUnits: 14
+          WriteCapacityUnits: 11
         AttributeDefinitions:
           - AttributeName: code
             AttributeType: S
@@ -215,8 +215,8 @@ resources:
       Properties:
         BillingMode: PROVISIONED
         ProvisionedThroughput:
-          ReadCapacityUnits: 5
-          WriteCapacityUnits: 9
+          ReadCapacityUnits: 3
+          WriteCapacityUnits: 8
         AttributeDefinitions:
           - AttributeName: id
             AttributeType: S
