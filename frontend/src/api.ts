@@ -20,3 +20,16 @@ export const postJson = async <T>(path: string, data: unknown) => {
 
 export const getJson = <T>(path: string) =>
   axios.get<T>(`${API_BASE}${path}`, { headers: { Accept: "application/json" } });
+
+export interface ApiErrorMessage {
+  title: string;
+  desc: string;
+}
+
+export const describeApiError = (status: number | undefined, fallback: string): ApiErrorMessage => {
+  if (status === 429) return { title: "Too many requests", desc: "Please wait a while and try again." };
+  if (status === undefined || status === 503) {
+    return { title: "Service temporarily unavailable", desc: "The link service is paused right now. Please try again later." };
+  }
+  return { title: "Something went wrong", desc: fallback };
+};

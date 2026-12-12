@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const FUNCTION_SIZE_LIMIT_BYTES = 10 * 1024;
-const RESERVED_ROUTES = ["about", "shorten", "projects", "static", "docs"];
+const RESERVED_ROUTES = ["about", "shorten", "projects", "static", "docs", "unavailable"];
 const ROUTER_SOURCE = path.join(__dirname, "router.js");
 const PAGES_LINE = "const PAGES = [];";
 const ASSETS_LINE = "const ASSETS = {};";

@@ -110,7 +110,7 @@ Resources:
         const CODE = /^[A-Za-z0-9_-]{1,64}$/;
         const CRAWLER_UA =
           /discordbot|twitterbot|facebookexternalhit|facebot|slackbot|telegrambot|whatsapp|linkedinbot|embedly|skypeuripreview|redditbot|applebot|googlebot|bingbot/i;
-        const PAGES = ["about","shorten","projects","static","docs"];
+        const PAGES = ["about","shorten","projects","static","docs","unavailable"];
         const ASSETS = {};
 
         function respond(statusCode, statusDescription) {
@@ -168,6 +168,31 @@ Resources:
             return shortCode(request, segments[0]);
           }
           return site(request);
+        }
+
+  UnavailableFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-unavailable"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Turns the Lambda throttle 429 into a friendly page for browsers and a 503 for API clients
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          const response = event.response;
+          if (response.statusCode !== 429 || response.headers['retry-after']) {
+            return response;
+          }
+          const accept = event.request.headers.accept;
+          const wantsPage = accept && accept.value.indexOf('text/html') !== -1;
+          const headers = { 'cache-control': { value: 'no-store' } };
+          if (wantsPage) {
+            headers.location = { value: '/unavailable' };
+            return { statusCode: 302, statusDescription: 'Found', headers: headers };
+          }
+          headers['retry-after'] = { value: '300' };
+          return { statusCode: 503, statusDescription: 'Service Unavailable', headers: headers };
         }
 
   WebAcl:
@@ -236,6 +261,8 @@ Resources:
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt RouterFunction.FunctionARN
+            - EventType: viewer-response
+              FunctionARN: !GetAtt UnavailableFunction.FunctionARN
         CacheBehaviors:
           - PathPattern: /projects/*
             TargetOriginId: site

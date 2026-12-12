@@ -130,3 +130,58 @@ test("the router crawler regex is identical to the backend one", () => {
   assert.ok(fromBackend && fromRouter);
   assert.equal(fromRouter[1], fromBackend[1]);
 });
+
+const UNAVAILABLE_SOURCE = fs.readFileSync(path.join(REPO, "infra", "router", "unavailable.js"), "utf8");
+const respondTo = (response, accept) => {
+  const handler = new Function(`${UNAVAILABLE_SOURCE}\nreturn handler;`)();
+  const headers = accept ? { accept: { value: accept } } : {};
+  return handler({ request: { headers }, response });
+};
+const lambdaThrottle = () => ({ statusCode: 429, headers: { "content-type": { value: "application/json" } } });
+
+test("the Lambda throttle 429 sends browsers to the unavailable page", () => {
+  const out = respondTo(lambdaThrottle(), "text/html,application/xhtml+xml,*/*;q=0.8");
+  assert.equal(out.statusCode, 302);
+  assert.equal(out.headers.location.value, "/unavailable");
+  assert.equal(out.headers["cache-control"].value, "no-store");
+});
+
+test("the Lambda throttle 429 becomes a 503 with Retry-After for API clients and crawlers", () => {
+  for (const accept of ["application/json", "*/*", undefined]) {
+    const out = respondTo(lambdaThrottle(), accept);
+    assert.equal(out.statusCode, 503);
+    assert.equal(out.headers["retry-after"].value, "300");
+  }
+});
+
+test("the backend per-IP 429 with Retry-After passes through untouched", () => {
+  const response = { statusCode: 429, headers: { "retry-after": { value: "60" } } };
+  assert.equal(respondTo(response, "text/html"), response);
+  assert.equal(respondTo(response, "application/json"), response);
+});
+
+test("other statuses pass through untouched", () => {
+  for (const statusCode of [200, 302, 404, 503]) {
+    const response = { statusCode, headers: {} };
+    assert.equal(respondTo(response, "text/html"), response);
+  }
+});
+
+test("the template UnavailableFunction code equals unavailable.js and runs on the backend behaviour", () => {
+  const template = fs.readFileSync(path.join(REPO, "infra", "site.yaml"), "utf8");
+  const lines = template.split("\n");
+  const start = lines.findIndex((line) => line === "  UnavailableFunction:");
+  const codeStart = lines.findIndex((line, i) => i > start && line === "      FunctionCode: |") + 1;
+  const block = [];
+  for (let i = codeStart; i < lines.length && (lines[i] === "" || lines[i].startsWith("        ")); i += 1) {
+    block.push(lines[i].startsWith("        ") ? lines[i].slice(8) : "");
+  }
+  assert.equal(block.join("\n").trimEnd(), UNAVAILABLE_SOURCE.trimEnd());
+  assert.match(template, /EventType: viewer-response\n\s+FunctionARN: !GetAtt UnavailableFunction\.FunctionARN/);
+});
+
+test("unavailable is a reserved route so it is never treated as a short code", () => {
+  origins.length = 0;
+  assert.equal(route("/unavailable").uri, "/index.html");
+  assert.deepEqual(origins, ["site"]);
+});

@@ -1,4 +1,4 @@
-import { sha256Hex } from "./api";
+import { describeApiError, sha256Hex } from "./api";
 
 describe("sha256Hex", () => {
   it("hashes the empty string", async () => {
@@ -25,5 +25,20 @@ describe("postJson", () => {
     expect(config.headers["Content-Type"]).toBe("application/json");
     expect(config.headers["x-amz-content-sha256"]).toBe(await sha256Hex(body));
     post.mockRestore();
+  });
+});
+
+describe("describeApiError", () => {
+  it("keeps the per-IP 429 as a wait message", () => {
+    expect(describeApiError(429, "x").title).toBe("Too many requests");
+  });
+
+  it("reports a 503 or a missing response as the service being unavailable", () => {
+    expect(describeApiError(503, "x").title).toBe("Service temporarily unavailable");
+    expect(describeApiError(undefined, "x").title).toBe("Service temporarily unavailable");
+  });
+
+  it("uses the fallback for other statuses", () => {
+    expect(describeApiError(500, "fallback")).toEqual({ title: "Something went wrong", desc: "fallback" });
   });
 });
