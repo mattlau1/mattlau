@@ -33,8 +33,8 @@ export const createRedirectRouter = (embedDeps: EmbedDeps) => {
       if (isCrawler(userAgent)) {
         const crawlerResponse = await resolveCrawlerResponse(shortenedURL, embedDeps, { youtube: isDiscordbot(userAgent) });
         if (crawlerResponse.kind === "html") {
-          if (isDiscordbot(userAgent) && !crawlerResponse.playerPage) {
-            res.redirect(302, crawlerResponse.mediaUrl ?? crawlerResponse.fullURL);
+          if (isDiscordbot(userAgent) && crawlerResponse.mediaUrl) {
+            res.redirect(302, crawlerResponse.mediaUrl);
             return;
           }
           res.status(200).type("html").send(crawlerResponse.html);

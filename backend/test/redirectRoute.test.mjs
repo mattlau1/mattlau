@@ -54,14 +54,18 @@ test("Discordbot with a video is redirected to the video file", async () => {
   });
 });
 
-test("Discordbot with no video is redirected to the original post", async () => {
-  const { deps } = makeDeps(linkWith({ image: IMAGE_ONLY }));
-  await withServer(deps, async (base) => {
-    const res = await get(base, "Discordbot/2.0");
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), "https://www.instagram.com/reel/CuE2WNQs6vH/");
+for (const ua of ["Discordbot/2.0", "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"]) {
+  test(`Discordbot with no video gets the embed page (${ua})`, async () => {
+    const { deps } = makeDeps(linkWith({ image: IMAGE_ONLY }));
+    await withServer(deps, async (base) => {
+      const res = await get(base, ua);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.match(html, /<meta property="og:title"/);
+      assert.ok(html.includes(IMAGE_ONLY));
+    });
   });
-});
+}
 
 const YT_URL = "https://youtu.be/dQw4w9WgXcQ";
 const youtubeLink = { loadLink: async () => ({ fullURL: YT_URL, embed: { platform: "youtube", title: "Rick", description: "" }, embedExpiresAt: 1_800_000_600 }) };

@@ -38,5 +38,5 @@ export interface EmbedDeps {
 }
 
 export type CrawlerResponse =
-  | { kind: "html"; html: string; fullURL: string; mediaUrl?: string; playerPage: boolean }
+  | { kind: "html"; html: string; mediaUrl?: string }
   | { kind: "redirect"; url: string | undefined };
