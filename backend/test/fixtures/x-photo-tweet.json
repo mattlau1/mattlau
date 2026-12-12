@@ -1,0 +1,22 @@
+{
+ "__typename": "Tweet",
+ "id_str": "1349129669258448897",
+ "text": "Hey you \u2026\nYeah you Queen \u2026\nYou\u2019re gonna make it! \ud83d\udc95\ud83d\udc95 https://t.co/LrqdIrbIyd",
+ "user": {
+  "name": "Elon Musk",
+  "screen_name": "elonmusk"
+ },
+ "mediaDetails": [
+  {
+   "media_url_https": "https://pbs.twimg.com/media/ErkSSFgW4AMKude.jpg",
+   "type": "photo"
+  }
+ ],
+ "photos": [
+  {
+   "url": "https://pbs.twimg.com/media/ErkSSFgW4AMKude.jpg",
+   "width": 960,
+   "height": 900
+  }
+ ]
+}
