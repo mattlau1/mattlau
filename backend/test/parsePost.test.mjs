@@ -45,3 +45,14 @@ test("rejects paths that are not a single post", () => {
   ];
   for (const url of rejected) assert.equal(parsePost(url), undefined, url);
 });
+
+test("parses YouTube watch, short, shorts and youtu.be links and rejects bad ids", async () => {
+  const { parsePost } = await import("../dist/embed/parsePost.js");
+  const id = "dQw4w9WgXcQ";
+  for (const u of [`https://www.youtube.com/watch?v=${id}&t=1`, `https://m.youtube.com/watch?v=${id}`, `https://youtube.com/shorts/${id}`, `https://youtu.be/${id}`]) {
+    assert.deepEqual(parsePost(u), { platform: "youtube", id }, u);
+  }
+  for (const u of ["https://www.youtube.com/watch?v=short", "https://youtu.be/dQw4w9WgXcQ1", "https://www.youtube.com/watch?v=dQw4w9WgXc!"]) {
+    assert.equal(parsePost(u), undefined, u);
+  }
+});

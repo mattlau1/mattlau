@@ -1,10 +1,11 @@
 import { fetchInstagram } from "./instagram";
 import { LimitedFetchOptions } from "./fetchLimited";
 import { parsePost } from "./parsePost";
-import { renderEmbedPage } from "./renderPage";
+import { renderEmbedPage, renderYouTubePage } from "./renderPage";
 import { fetchTikTok } from "./tiktok";
 import { CrawlerResponse, EmbedData, EmbedDeps, PostRef, StoredEmbed } from "./types";
 import { fetchX } from "./x";
+import { fetchYouTube } from "./youtube";
 
 export const EMBED_TTL_SECONDS = 6 * 60 * 60;
 export const FAILED_EMBED_TTL_SECONDS = 10 * 60;
@@ -17,26 +18,33 @@ const fetchEmbed = (post: PostRef, options: LimitedFetchOptions): Promise<EmbedD
       return fetchX(post.id, options);
     case "tiktok":
       return fetchTikTok(post.handle ?? "", post.id, options);
+    case "youtube":
+      return fetchYouTube(post.id, options);
   }
 };
 
-const respond = (embed: StoredEmbed | undefined, fullURL: string): CrawlerResponse =>
-  embed ? { kind: "html", html: renderEmbedPage(embed, fullURL) } : { kind: "redirect", url: fullURL };
+const respond = (embed: StoredEmbed | undefined, fullURL: string, post: PostRef): CrawlerResponse => {
+  if (!embed) return { kind: "redirect", url: fullURL };
+  if (post.platform === "youtube") {
+    return { kind: "html", html: renderYouTubePage(embed.title, post.id), fullURL, playerPage: true };
+  }
+  return { kind: "html", html: renderEmbedPage(embed, fullURL), fullURL, mediaUrl: embed.video?.url, playerPage: false };
+};
 
-export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps): Promise<CrawlerResponse> => {
+export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, options: { youtube?: boolean } = {}): Promise<CrawlerResponse> => {
   const link = await deps.loadLink(code).catch(() => undefined);
   if (!link) return { kind: "redirect", url: undefined };
 
   const post = parsePost(link.fullURL);
-  if (!post) return { kind: "redirect", url: link.fullURL };
+  if (!post || (post.platform === "youtube" && !options.youtube)) return { kind: "redirect", url: link.fullURL };
 
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
   if (link.embed !== undefined && (link.embedExpiresAt ?? 0) > nowSeconds) {
-    return respond(link.embed, link.fullURL);
+    return respond(link.embed, link.fullURL, post);
   }
 
   try {
-    if (!(await deps.consumeFetchBudget(deps.nowMs()))) return respond(undefined, link.fullURL);
+    if (!(await deps.consumeFetchBudget(deps.nowMs()))) return respond(undefined, link.fullURL, post);
 
     const embed =
       (await fetchEmbed(post, {
@@ -46,8 +54,8 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps): Pro
       }).catch(() => undefined)) ?? null;
     const ttl = embed ? EMBED_TTL_SECONDS : FAILED_EMBED_TTL_SECONDS;
     await deps.saveEmbed(code, embed, nowSeconds + ttl);
-    return respond(embed, link.fullURL);
+    return respond(embed, link.fullURL, post);
   } catch (_) {
-    return respond(undefined, link.fullURL);
+    return respond(undefined, link.fullURL, post);
   }
 };
