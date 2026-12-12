@@ -24,7 +24,7 @@ const respond = (embed: StoredEmbed | undefined, fullURL: string): CrawlerRespon
   embed ? { kind: "html", html: renderEmbedPage(embed, fullURL) } : { kind: "redirect", url: fullURL };
 
 export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps): Promise<CrawlerResponse> => {
-  const link = await deps.loadLink(code);
+  const link = await deps.loadLink(code).catch(() => undefined);
   if (!link) return { kind: "redirect", url: undefined };
 
   const post = parsePost(link.fullURL);

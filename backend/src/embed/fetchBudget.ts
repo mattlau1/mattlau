@@ -7,12 +7,20 @@ const KEEP_COUNTER_DAYS = 2;
 
 export const budgetKey = (nowMs: number) => `embed-fetch#${new Date(nowMs).toISOString().slice(0, 10)}`;
 
+let exhaustedKey: string | undefined;
+
+export const resetExhaustedBudget = () => {
+  exhaustedKey = undefined;
+};
+
 export const consumeFetchBudget = async (nowMs: number) => {
+  const key = budgetKey(nowMs);
+  if (exhaustedKey === key) return false;
   try {
     await doc.send(
       new UpdateCommand({
         TableName: requireEnv("RATE_LIMITS_TABLE"),
-        Key: { id: budgetKey(nowMs) },
+        Key: { id: key },
         UpdateExpression: "ADD #count :one SET expiresAt = :expiresAt",
         ConditionExpression: "attribute_not_exists(#count) OR #count < :cap",
         ExpressionAttributeNames: { "#count": "count" },
@@ -25,7 +33,10 @@ export const consumeFetchBudget = async (nowMs: number) => {
     );
     return true;
   } catch (e) {
-    if (isConditionFailure(e)) return false;
+    if (isConditionFailure(e)) {
+      exhaustedKey = key;
+      return false;
+    }
     throw e;
   }
 };
