@@ -37,7 +37,7 @@ test("rejects paths that are not a single post", () => {
     "https://www.instagram.com/p/CuE2WNQs6vH/extra",
     "https://www.instagram.com/google/",
     "https://x.com/elonmusk/status/abc",
-    "https://x.com/elonmusk/status/123/../456/x",
+    "https://x.com/elonmusk/status/123/../../evil",
     "https://x.com/elonmusk",
     "https://www.tiktok.com/@tik tok/video/1",
     "https://www.tiktok.com/@tiktok/video/12ab",
@@ -55,4 +55,22 @@ test("parses YouTube watch, short, shorts and youtu.be links and rejects bad ids
   for (const u of ["https://www.youtube.com/watch?v=short", "https://youtu.be/dQw4w9WgXcQ1", "https://www.youtube.com/watch?v=dQw4w9WgXc!"]) {
     assert.equal(parsePost(u), undefined, u);
   }
+});
+
+test("accepts the same hosts as the canonicaliser", () => {
+  const id = "1585341984679469056";
+  for (const host of ["mobile.x.com", "m.twitter.com", "www.twitter.com", "fxtwitter.com", "d.fxtwitter.com"]) {
+    assert.deepEqual(parsePost(`https://${host}/jack/status/${id}`), { platform: "x", id }, host);
+  }
+  for (const host of ["m.instagram.com", "instagr.am"]) {
+    assert.deepEqual(parsePost(`https://${host}/p/CuE2WNQs6vH/`), { platform: "instagram", id: "CuE2WNQs6vH" }, host);
+  }
+  assert.equal(parsePost("https://ddinstagram.com/p/CuE2WNQs6vH/"), undefined);
+});
+
+test("share links and audio pages are not posts", () => {
+  assert.equal(parsePost("https://www.instagram.com/share/reel/BAKO-f_Mje"), undefined);
+  assert.equal(parsePost("https://www.instagram.com/share/p/BAKO-f_Mje"), undefined);
+  assert.equal(parsePost("https://www.instagram.com/reels/audio/123456789/"), undefined);
+  assert.equal(parsePost("https://www.instagram.com/reel/audio/"), undefined);
 });

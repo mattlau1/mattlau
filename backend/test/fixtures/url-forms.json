@@ -1,0 +1,286 @@
+[
+  {
+    "input": "https://x.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://twitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://mobile.twitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://mobile.x.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://m.twitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://www.x.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://www.twitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/statuses/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/i/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/i/web/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20?s=20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20?s=46&t=AbCdEfGhIj",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://twitter.com/jack/status/20?ref_src=twsrc%5Etfw&ref_url=https%3A%2F%2Fexample.com",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20?utm_source=a&fbclid=xyz&a=RFELiAObBLe",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20/photo/1",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20/video/2?s=19",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20/quotes",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20/",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com/jack/status/20#reply",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "HTTPS://X.COM/Jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://x.com./jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "http://twitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "x.com/jack/status/20",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com/jack/status/%32%30",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com/jack/status/020",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com/jack/status/12345678901234567890",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com/jack/status/abc",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com/abcdefghijklmnop/status/20",
+    "expected": "reject"
+  },
+  {
+    "input": "https://user:pw@x.com/jack/status/20",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com:8080/jack/status/20",
+    "expected": "reject"
+  },
+  {
+    "input": "https://x.com.evil.com/jack/status/20",
+    "expected": "https://x.com.evil.com/jack/status/20"
+  },
+  {
+    "input": "https://evil.com/x.com/jack/status/20",
+    "expected": "https://evil.com/x.com/jack/status/20"
+  },
+  {
+    "input": "https://notx.com/jack/status/20",
+    "expected": "https://notx.com/jack/status/20"
+  },
+  {
+    "input": "https://x.com/jack",
+    "expected": "https://x.com/jack"
+  },
+  {
+    "input": "https://x.com/search?q=https://x.com/jack/status/20",
+    "expected": "https://x.com/search"
+  },
+  {
+    "input": "https://x.com/jack/status/20/../../evil",
+    "expected": "https://x.com/jack/evil"
+  },
+  {
+    "input": "https://t.co/AbCdEfGhIj",
+    "expected": "https://t.co/AbCdEfGhIj"
+  },
+  {
+    "input": "https://fxtwitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://fixupx.com/jack/status/20?s=20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://vxtwitter.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://fixvx.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://twittpr.com/jack/status/20",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://d.fxtwitter.com/jack/status/20/en",
+    "expected": "https://x.com/i/status/20"
+  },
+  {
+    "input": "https://api.fxtwitter.com/jack/status/20",
+    "expected": "reject"
+  },
+  {
+    "input": "https://www.instagram.com/p/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://instagram.com/p/DDwv5NgM0XU",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/p/DDwv5NgM0XU/?igsh=ZGUzMzM3NWJiOQ%3D%3D",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/reel/DDwv5NgM0XU/?igshid=MzRlODBiNWFlZA==",
+    "expected": "https://www.instagram.com/reel/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/p/DDwv5NgM0XU/?utm_source=ig_web_copy_link&img_index=2",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://m.instagram.com/p/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://instagr.am/p/DDwv5NgM0XU/?short_redirect=1",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/reels/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/reel/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/tv/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/tv/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/jack.p/p/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/someone/reel/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/reel/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/p/DDwv5NgM0XU/2/",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/p/ddwv5ngm0xu/",
+    "expected": "https://www.instagram.com/p/ddwv5ngm0xu/"
+  },
+  {
+    "input": "https://www.instagram.com/p/AbCdE_",
+    "expected": "https://www.instagram.com/p/AbCdE_/"
+  },
+  {
+    "input": "https://www.instagram.com/p/DDwv5NgM0XU/#comments",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "HTTPS://WWW.INSTAGRAM.COM/p/DDwv5NgM0XU/",
+    "expected": "https://www.instagram.com/p/DDwv5NgM0XU/"
+  },
+  {
+    "input": "https://www.instagram.com/P/DDwv5NgM0XU/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://www.instagram.com/share/p/BAKO-f_Mje",
+    "expected": "resolve"
+  },
+  {
+    "input": "https://www.instagram.com/share/reel/ABCDEFGH",
+    "expected": "resolve"
+  },
+  {
+    "input": "https://www.instagram.com/share/BAKO-f_Mje?igsh=zzz",
+    "expected": "resolve"
+  },
+  {
+    "input": "https://www.instagram.com/stories/someone/3456789012345678901/",
+    "expected": "https://www.instagram.com/stories/someone/3456789012345678901/"
+  },
+  {
+    "input": "https://www.instagram.com/reels/audio/123456789/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://www.instagram.com/someone/",
+    "expected": "https://www.instagram.com/someone/"
+  },
+  {
+    "input": "https://www.instagram.com/p/abc/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://ddinstagram.com/p/DDwv5NgM0XU/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://instagramez.com/p/DDwv5NgM0XU/",
+    "expected": "reject"
+  },
+  {
+    "input": "https://instagram.com.evil.com/p/DDwv5NgM0XU/",
+    "expected": "https://instagram.com.evil.com/p/DDwv5NgM0XU/"
+  }
+]

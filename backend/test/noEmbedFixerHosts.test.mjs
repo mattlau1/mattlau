@@ -6,6 +6,8 @@ import { join } from "node:path";
 const FIXER_HOSTS =
   /\b(kkinstagram|ddinstagram|instagramez|instafix|fxtwitter|fixupx|vxtwitter|fixvx|twittpr|vxtiktok|tnktok|tiktxk|tfxktok|rxddit|vxreddit|fxbsky|bskyx)\b/i;
 
+const MIRROR_INPUT_NORMALISER = "postUrl.ts";
+
 const sourceFiles = (dir) =>
   readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -14,7 +16,7 @@ const sourceFiles = (dir) =>
 
 test("link previews are built by this backend, never by third-party embed-fixer sites", () => {
   const offenders = sourceFiles(new URL("../src", import.meta.url).pathname).filter((file) =>
-    FIXER_HOSTS.test(readFileSync(file, "utf8"))
+    !file.endsWith(MIRROR_INPUT_NORMALISER) && FIXER_HOSTS.test(readFileSync(file, "utf8"))
   );
   assert.deepEqual(
     offenders,

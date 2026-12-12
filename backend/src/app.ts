@@ -43,7 +43,7 @@ const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     return;
   }
   const status = err?.status >= 400 && err?.status < 500 ? err.status : 500;
-  if (status === 500) console.error(err);
+  if (status === 500) console.error("Unhandled error", err?.name);
   res.sendStatus(status);
 };
 app.use(errorHandler);
