@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { createShortUrl, findCodeByFullURL, generateCode, getClicks } from "../shortUrls";
+import { createShortUrl, findCodeByFullURL, generateCode, getClicks, saveMediaUrl } from "../shortUrls";
 import { isValidURL } from "../isValidURL";
 import { isValidCode } from "./redirect";
 import { asyncHandler } from "../asyncHandler";
@@ -31,7 +31,7 @@ router.post(
   (req, res, next) => (isValidURL(req.body?.fullURL, req.hostname) ? next() : res.sendStatus(400)),
   shortenGate,
   asyncHandler(
-    shortenHandler({ canonicalise: canonicaliseUrl, findCodeByFullURL, createShortUrl, generateCode })
+    shortenHandler({ canonicalise: canonicaliseUrl, findCodeByFullURL, createShortUrl, saveMediaUrl, generateCode })
   )
 );
 
