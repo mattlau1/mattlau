@@ -38,7 +38,7 @@ Every behaviour uses the managed CachingOptimized policy (path-only cache key; c
 
 The allowlist is generated from `frontend/build` by `infra/router/generate.js` on every deploy and published with `aws cloudfront update-function` and `publish-function` before the cache invalidation. The function must stay under the 10 KB CloudFront Functions limit and the generator fails if it does not. The stack template carries the same router with an empty allowlist so it deploys before the first workflow run; a stack update resets the allowlist until the next frontend deploy, so `infra/deploy.sh` is the only way to update the stack: it reruns the Deploy frontend workflow afterwards.
 
-The Free plan allows 5 behaviours, 5 WAF rules, managed policies only and no custom rule groups. WAF rules: per-IP and global rate limits on backend paths, plus a per-IP limit on everything. Limits are stack parameters; the global backend limit is what caps the backend bill under a flood.
+The Free plan allows 5 behaviours, 5 WAF rules, managed policies only and no custom rule groups. WAF has one rule, `site-per-ip`: at most 1000 requests per 5 minutes per IP on every path (stack parameter `SitePerIpLimit`). The backend's own DynamoDB rate limits and the kill switch in `backend/serverless.yml` cap the backend bill under a flood.
 
 ### Updating the stack
 Run `infra/deploy.sh` (needs AWS credentials and an authenticated `gh`). It updates `mattlau-site` with every parameter unchanged, waits, then runs the Deploy frontend workflow on `main` and waits for it. Never update the stack any other way.
@@ -54,3 +54,6 @@ Run `infra/deploy.sh` (needs AWS credentials and an authenticated `gh`). It upda
 8. After a day of clean traffic delete the Amplify app and the API Gateway stage.
 
 Pushes to `main` that touch `frontend/` build, sync to S3 and invalidate through the deploy role (GitHub OIDC, trusted for `main` only).
+
+### Bot shorten token
+A trusted bot can call `POST /api/shorten` with an `x-bot-token` header to use its own global buckets (`BOT_SHORTEN_LIMIT_HOURLY`, default 60, and `BOT_SHORTEN_LIMIT_DAILY`, default 300) instead of the public limits; a wrong token gets 401. The backend deploy reads the token from the SSM SecureString `/mattlau/bot-shorten-token` in `ap-southeast-2` (create it with `aws ssm put-parameter --region ap-southeast-2 --type SecureString --name /mattlau/bot-shorten-token --value <token>`), so the deploying credentials need `ssm:GetParameter` on it. Redeploy the backend after creating or rotating it. While the parameter is missing the bot path is off and any request carrying the header gets 401.
