@@ -110,9 +110,37 @@ Resources:
         import cf from 'cloudfront';
 
         const CODE = /^[A-Za-z0-9_-]{1,64}$/;
-        const PAGES = ['about', 'shorten', 'projects', 'static', 'docs'];
+        const CRAWLER_UA =
+          /discordbot|twitterbot|facebookexternalhit|facebot|slackbot|telegrambot|whatsapp|linkedinbot|embedly|skypeuripreview|redditbot|applebot|googlebot|bingbot/i;
+        const PAGES = ["about","shorten","projects","static","docs"];
+        const ASSETS = {};
+
+        function respond(statusCode, statusDescription) {
+          return {
+            statusCode: statusCode,
+            statusDescription: statusDescription,
+            headers: { 'cache-control': { value: 'public, max-age=3600' } },
+          };
+        }
+
+        function isRead(request) {
+          return request.method === 'GET' || request.method === 'HEAD';
+        }
+
+        function userAgent(request) {
+          const header = request.headers['user-agent'];
+          return header ? header.value : '';
+        }
+
+        function shortCode(request, code) {
+          request.uri = CRAWLER_UA.test(userAgent(request)) ? '/r/' + code + '/' : '/r/' + code;
+          return request;
+        }
 
         function site(request) {
+          if (!isRead(request)) {
+            return respond(405, 'Method Not Allowed');
+          }
           cf.selectRequestOriginById('site');
           request.uri = '/index.html';
           return request;
@@ -122,18 +150,24 @@ Resources:
           const request = event.request;
           const uri = request.uri;
 
+          if (uri.indexOf('.') !== -1) {
+            if (ASSETS[uri] !== 1) {
+              return respond(404, 'Not Found');
+            }
+            return isRead(request) ? request : respond(405, 'Method Not Allowed');
+          }
           if (uri === '/api' || uri.startsWith('/api/')) {
             request.uri = uri.slice(4) || '/';
             return request;
           }
           if (uri.startsWith('/r/')) {
-            return request;
+            const code = uri.slice(3).replace(/\/$/, '');
+            return CODE.test(code) ? shortCode(request, code) : respond(404, 'Not Found');
           }
 
           const segments = uri.split('/').filter(Boolean);
           if (segments.length === 1 && CODE.test(segments[0]) && PAGES.indexOf(segments[0]) === -1) {
-            request.uri = '/r/' + segments[0];
-            return request;
+            return shortCode(request, segments[0]);
           }
           return site(request);
         }
@@ -314,7 +348,7 @@ Resources:
           AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
           CachedMethods: [GET, HEAD]
           Compress: true
-          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           FunctionAssociations:
             - EventType: viewer-request
@@ -357,6 +391,9 @@ Resources:
             CachedMethods: [GET, HEAD]
             Compress: true
             CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt RouterFunction.FunctionARN
 
   Subscription:
     Type: AWS::PricingPlanManager::Subscription
@@ -405,11 +442,18 @@ Resources:
                 Action:
                   - s3:PutObject
                   - s3:DeleteObject
+                  - s3:AbortMultipartUpload
                 Resource: !Sub "${SiteBucket.Arn}/*"
               - Effect: Allow
                 Action:
                   - cloudfront:CreateInvalidation
                 Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+              - Effect: Allow
+                Action:
+                  - cloudfront:UpdateFunction
+                  - cloudfront:PublishFunction
+                  - cloudfront:DescribeFunction
+                Resource: !GetAtt RouterFunction.FunctionARN
 
 Outputs:
   DistributionId:
@@ -418,6 +462,8 @@ Outputs:
     Value: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
   DistributionDomainName:
     Value: !GetAtt Distribution.DomainName
+  RouterFunctionName:
+    Value: !Sub "${AWS::StackName}-router"
   SiteBucketName:
     Value: !Ref SiteBucket
   DeployRoleArn:
