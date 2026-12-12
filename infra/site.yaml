@@ -1,0 +1,424 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Website on one CloudFront distribution under the Free flat-rate plan. Deploy in us-east-1.
+
+Parameters:
+  DomainName:
+    Type: String
+    Default: www.mattlau.dev
+  CertificateArn:
+    Type: String
+    AllowedPattern: "^arn:aws:acm:us-east-1:[0-9]{12}:certificate/.+$"
+  BackendFunctionUrlHost:
+    Type: String
+    Description: Host of the backend Lambda Function URL, without scheme or path.
+    AllowedPattern: "^[a-z0-9]+\\.lambda-url\\.[a-z0-9-]+\\.on\\.aws$"
+  SubscribeToFreePlan:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+  GitHubRepository:
+    Type: String
+    Default: mattlau1/mattlau
+  GitHubBranch:
+    Type: String
+    Default: main
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ""
+  BackendPerIpLimit:
+    Type: Number
+    Default: 50
+    MinValue: 10
+  BackendGlobalLimit:
+    Type: Number
+    Default: 100
+    MinValue: 10
+  SitePerIpLimit:
+    Type: Number
+    Default: 1000
+    MinValue: 10
+
+Conditions:
+  Subscribe: !Equals [!Ref SubscribeToFreePlan, "true"]
+  CreateOidcProvider: !Equals [!Ref GitHubOidcProviderArn, ""]
+
+Resources:
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action:
+              - s3:GetObject
+              - s3:ListBucket
+            Resource:
+              - !GetAtt SiteBucket.Arn
+              - !Sub "${SiteBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  SiteOac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-site"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  BackendOac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-backend"
+        OriginAccessControlOriginType: lambda
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  RouterFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-router"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Routes short codes and API calls to the backend and page routes to index.html
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        import cf from 'cloudfront';
+
+        const CODE = /^[A-Za-z0-9_-]{1,64}$/;
+        const PAGES = ['about', 'shorten', 'projects', 'static', 'docs'];
+
+        function site(request) {
+          cf.selectRequestOriginById('site');
+          request.uri = '/index.html';
+          return request;
+        }
+
+        function handler(event) {
+          const request = event.request;
+          const uri = request.uri;
+
+          if (uri === '/api' || uri.startsWith('/api/')) {
+            request.uri = uri.slice(4) || '/';
+            return request;
+          }
+          if (uri.startsWith('/r/')) {
+            return request;
+          }
+
+          const segments = uri.split('/').filter(Boolean);
+          if (segments.length === 1 && CODE.test(segments[0]) && PAGES.indexOf(segments[0]) === -1) {
+            request.uri = '/r/' + segments[0];
+            return request;
+          }
+          return site(request);
+        }
+
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub "${AWS::StackName}-acl"
+      Scope: CLOUDFRONT
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: !Sub "${AWS::StackName}-acl"
+      Rules:
+        - Name: backend-per-ip
+          Priority: 0
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: backend-per-ip
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref BackendPerIpLimit
+              EvaluationWindowSec: 300
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                NotStatement:
+                  Statement:
+                    OrStatement:
+                      Statements:
+                        - ByteMatchStatement:
+                            SearchString: "."
+                            PositionalConstraint: CONTAINS
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /projects/
+                            PositionalConstraint: STARTS_WITH
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /about
+                            PositionalConstraint: EXACTLY
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /shorten
+                            PositionalConstraint: EXACTLY
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /
+                            PositionalConstraint: EXACTLY
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+        - Name: backend-global
+          Priority: 1
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: backend-global
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref BackendGlobalLimit
+              EvaluationWindowSec: 300
+              AggregateKeyType: CONSTANT
+              ScopeDownStatement:
+                NotStatement:
+                  Statement:
+                    OrStatement:
+                      Statements:
+                        - ByteMatchStatement:
+                            SearchString: "."
+                            PositionalConstraint: CONTAINS
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /projects/
+                            PositionalConstraint: STARTS_WITH
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /about
+                            PositionalConstraint: EXACTLY
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /shorten
+                            PositionalConstraint: EXACTLY
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                        - ByteMatchStatement:
+                            SearchString: /
+                            PositionalConstraint: EXACTLY
+                            FieldToMatch:
+                              UriPath: {}
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+        - Name: site-per-ip
+          Priority: 2
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: site-per-ip
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref SitePerIpLimit
+              EvaluationWindowSec: 300
+              AggregateKeyType: IP
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Ref DomainName
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        Aliases:
+          - !Ref DomainName
+        WebACLId: !GetAtt WebAcl.Arn
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOac.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: backend
+            DomainName: !Ref BackendFunctionUrlHost
+            OriginAccessControlId: !GetAtt BackendOac.Id
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols:
+                - TLSv1.2
+        DefaultCacheBehavior:
+          TargetOriginId: backend
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt RouterFunction.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /projects/*
+            TargetOriginId: site
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt RouterFunction.FunctionARN
+          - PathPattern: /about
+            TargetOriginId: site
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt RouterFunction.FunctionARN
+          - PathPattern: /shorten
+            TargetOriginId: site
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt RouterFunction.FunctionARN
+          - PathPattern: "*.*"
+            TargetOriginId: site
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+
+  Subscription:
+    Type: AWS::PricingPlanManager::Subscription
+    Condition: Subscribe
+    Properties:
+      PlanFamily: CloudFront
+      PlanTier: FREE
+      UsageLevel: DEFAULT
+      ResourceArns:
+        - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+        - !GetAtt WebAcl.Arn
+
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-deploy"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If [CreateOidcProvider, !Ref GitHubOidcProvider, !Ref GitHubOidcProviderArn]
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:ref:refs/heads/${GitHubBranch}"
+      Policies:
+        - PolicyName: deploy-frontend
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !GetAtt SiteBucket.Arn
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${SiteBucket.Arn}/*"
+              - Effect: Allow
+                Action:
+                  - cloudfront:CreateInvalidation
+                Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+Outputs:
+  DistributionId:
+    Value: !Ref Distribution
+  DistributionArn:
+    Value: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+  DistributionDomainName:
+    Value: !GetAtt Distribution.DomainName
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn

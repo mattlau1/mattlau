@@ -1,5 +1,6 @@
-import axios, { AxiosError } from "axios";
+import { AxiosError } from "axios";
 import React, { useEffect, useState } from "react";
+import { getJson, postJson } from "../../api";
 
 interface ShortenProps { }
 
@@ -45,18 +46,7 @@ export const Shorten: React.FC<ShortenProps> = () => {
       return;
     }
 
-    const headers = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
-    axios
-      .post(
-        `${process.env.REACT_APP_API || "http://localhost:5000"}/shorten`,
-        {
-          fullURL: linkText,
-        },
-        { headers: headers }
-      )
+    postJson<{ url: string }>("/shorten", { fullURL: linkText })
       .then((res) => {
         const shortened: string = res.data.url;
         setLinkText(window.location.origin + "/" + shortened);
@@ -93,15 +83,7 @@ export const Shorten: React.FC<ShortenProps> = () => {
 
   const setClickInfoAlert = (shortened: string) => {
     setAlertType(AlertType.INFO);
-    const headers = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
-
-    axios
-      .get(`${process.env.REACT_APP_API || "http://localhost:5000"}/clicks/${shortened}`, {
-        headers: headers,
-      })
+    getJson<{ clicks: number }>(`/clicks/${encodeURIComponent(shortened)}`)
       .then((res) => {
         setAlertTitle(`This link has been clicked ${res.data.clicks} time(s)!`);
         setAlertDesc("");

@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { useParams } from "react-router";
+import { API_BASE } from "../../api";
 
 interface ParamTypes {
   shortURL: string;
@@ -9,8 +10,7 @@ export const ShortURL: React.FC = () => {
   const { shortURL } = useParams<ParamTypes>();
 
   useEffect(() => {
-    const api = process.env.REACT_APP_API || "http://localhost:5000";
-    window.location.replace(`${api}/r/${encodeURIComponent(shortURL)}`);
+    window.location.replace(`${API_BASE}/r/${encodeURIComponent(shortURL)}`);
   }, [shortURL]);
 
   return (
