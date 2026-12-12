@@ -46,7 +46,7 @@ const X_PATH = /^\/(?:i\/web|i|[A-Za-z0-9_]{1,15})\/(?:status|statuses)\/([1-9][
 const X_POST_LOOKING = /\/(?:status|statuses)(?:\/|$)/i;
 
 const INSTAGRAM_PATH =
-  /^\/(?:(?!share\/)[A-Za-z0-9._]{1,30}\/)?(p|reel|reels|tv)\/(?!audio(?:\/|$))([A-Za-z0-9_-]{5,30})(?:\/[0-9]+)?\/?$/;
+  /^\/(?:(?!share\/)[A-Za-z0-9._]{1,30}\/)?(p|reel|reels|tv)\/(?!audio(?:\/|$))([A-Za-z0-9_-]{5,30})(?:\/c\/[0-9]+(?:\/r\/[0-9]+)?|\/[0-9]+)?\/?$/;
 const INSTAGRAM_SHARE_PATH = /^\/share\/(?:(p|reel)\/)?([A-Za-z0-9_-]{5,30})\/?$/;
 const INSTAGRAM_POST_LOOKING = /^\/(?:[^/]+\/)?(?:p|reels?|tv|share)(?:\/|$)/i;
 

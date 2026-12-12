@@ -70,7 +70,6 @@ test("share resolution refuses anything but an https instagram post redirect", a
     "profile path": redirect(302, "https://www.instagram.com/someone/"),
     "audio path": redirect(302, "https://www.instagram.com/reels/audio/123456789/"),
     "plain http": redirect(302, "http://www.instagram.com/p/DDwv5NgM0XU/"),
-    "relative location": redirect(302, "/p/DDwv5NgM0XU/"),
     "no location": redirect(302, undefined),
     "200 response": redirect(200, SHARE_LOCATION),
     "429 response": redirect(429, SHARE_LOCATION),
@@ -211,4 +210,17 @@ test("rejected links return 400 with a clear message and store nothing", async (
   });
   assert.equal(rows.size, 0);
   assert.match(REJECTION_MESSAGES["share-unresolved"], /paste/i);
+});
+
+test("share resolution resolves a relative Location against the share URL and still validates it", async () => {
+  const shareRef = shareOf("p", "BAKO-f_Mje");
+  assert.equal(await resolveInstagramShare(shareRef, { fetch: redirect(302, "/p/DDwv5NgM0XU/?igsh=x") }), POST);
+  assert.equal(await resolveInstagramShare(shareRef, { fetch: redirect(302, "/accounts/login/?next=/p/x/") }), undefined);
+});
+
+test("Instagram comment links canonicalise to the post", async () => {
+  for (const path of ["/p/DDwv5NgM0XU/c/17900000000000001/", "/p/DDwv5NgM0XU/c/17900000000000001/r/17900000000000002/", "/reel/DDwv5NgM0XU/c/17900000000000001"]) {
+    const result = await canonicaliseUrl(`https://www.instagram.com${path}?igsh=x`, resolvingTo(SHARE_LOCATION));
+    assert.deepEqual(result, { ok: true, url: `https://www.instagram.com/${path.split("/")[1]}/DDwv5NgM0XU/` }, path);
+  }
 });

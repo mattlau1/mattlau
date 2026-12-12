@@ -19,8 +19,9 @@ export const resolveInstagramShare = async (
 ): Promise<string | undefined> => {
   const fetchImpl = options.fetch ?? fetch;
   const path = share.kind ? `${share.kind}/${share.code}` : share.code;
+  const shareUrl = `https://www.instagram.com/share/${path}`;
   try {
-    const response = await fetchImpl(`https://www.instagram.com/share/${path}`, {
+    const response = await fetchImpl(shareUrl, {
       method: "GET",
       headers: { "user-agent": GENERIC_USER_AGENT },
       redirect: "manual",
@@ -31,7 +32,7 @@ export const resolveInstagramShare = async (
 
     const location = response.headers.get("location");
     if (!location) return undefined;
-    const target = new URL(location);
+    const target = new URL(location, response.url || shareUrl);
     if (target.protocol !== "https:" || !POST_HOSTS.has(target.hostname.toLowerCase())) return undefined;
 
     const post = parseInstagramPost(target);

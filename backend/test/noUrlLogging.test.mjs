@@ -12,13 +12,18 @@ const sourceFiles = (dir) =>
 const ALLOWED_LOG_LINES = [
   'console.error("Unhandled error", err?.name)',
   "console.log(`Listening on ${port}`)",
+  'console.error("Usage: node scripts/scrub-stored-urls.mjs [--apply] [--resolve-shares]")',
+  'console.error("--resolve-shares needs --apply")',
+  'console.log(JSON.stringify({ mode: apply ? "apply" : "dry-run", ...report }, null, 2))',
   "console.warn(`Kill switch engaged: reserved concurrency of ${functionName} set to 0`)",
 ];
 
 test("backend logging never prints user-supplied URLs, query strings or whole error objects", () => {
-  const logLines = sourceFiles(new URL("../src", import.meta.url).pathname)
+  const roots = ["../src", "../scripts"].map((dir) => new URL(dir, import.meta.url).pathname);
+  const logLines = roots
+    .flatMap(sourceFiles)
     .flatMap((file) => readFileSync(file, "utf8").split("\n"))
-    .filter((line) => /\bconsole\.\w+\(/.test(line))
+    .filter((line) => /\bconsole\s*(?:\.\w+|\[)|process\.(?:stdout|stderr)\.write/.test(line))
     .map((line) => line.trim());
   for (const line of logLines) {
     assert.ok(ALLOWED_LOG_LINES.some((allowed) => line.includes(allowed)), `Unreviewed log line: ${line}. Log only fixed text and error names, never request data.`);

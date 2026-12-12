@@ -26,7 +26,7 @@
 - Request bodies are capped at 4 KB and URLs at 2048 characters; Lambda timeout is 6 s; logs expire after 14 days.
 
 # Scrubbing stored links
-- `POST /shorten` stores only canonical links (X and Instagram post ids, no tracking or sharer tokens). To clean rows stored earlier, run the owner-only script with the table env set: `npm run build && node scripts/scrub-stored-urls.mjs`.
+- `POST /shorten` stores only canonical links: X and Instagram posts are rebuilt from their ids, other X and Instagram links are stored with query and fragment removed, and other hosts have known tracking parameters removed. To clean rows stored earlier, run the owner-only script with the table env set: `npm run build && node scripts/scrub-stored-urls.mjs`.
 - It is a dry run that prints counts only (never URLs). Add `--apply` to rewrite changed rows in place (short codes keep working, cached embeds are cleared) and `--apply --resolve-shares` to also resolve Instagram `/share/` rows once; otherwise those are only flagged.
 
 # Deploying behind CloudFront
