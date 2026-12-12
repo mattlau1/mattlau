@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { syndicationToken } from "../dist/embed/x.js";
 import { resolveCrawlerResponse, EMBED_TTL_SECONDS, FAILED_EMBED_TTL_SECONDS } from "../dist/embed/resolveCrawler.js";
 import { fixture, makeDeps, okResponse, streamOf } from "./embedHelpers.mjs";
 
@@ -29,23 +30,24 @@ test("an X link is fetched from the syndication host by tweet id only", async ()
   });
   const response = await resolveCrawlerResponse("abc", deps);
   assert.equal(response.kind, "html");
-  assert.equal(calls.fetch[0].url, "https://cdn.syndication.twimg.com/tweet-result?id=1585341984679469056&token=a");
+  assert.equal(calls.fetch[0].url, `https://cdn.syndication.twimg.com/tweet-result?id=1585341984679469056&token=${syndicationToken("1585341984679469056")}`);
   assert.match(response.html, /twitter:card" content="player"/);
 });
 
 test("a TikTok link gives an image card", async () => {
   const { deps, calls } = makeDeps({
-    loadLink: async () => ({ fullURL: "https://www.tiktok.com/@tiktok/video/7106594312292453675" }),
+    loadLink: async () => ({ fullURL: "https://www.tiktok.com/@tiktok/video/7231338487075638570" }),
     fetch: async (url, init) => {
       calls.fetch.push({ url, init });
-      return okResponse(fixture("tiktok-video-page.html"));
+      return okResponse(fixture("tiktok-crawler-page.html"));
     },
   });
   const response = await resolveCrawlerResponse("abc", deps);
   assert.equal(response.kind, "html");
-  assert.equal(calls.fetch[0].url, "https://www.tiktok.com/@tiktok/video/7106594312292453675");
+  assert.equal(calls.fetch[0].url, "https://www.tiktok.com/@tiktok/video/7231338487075638570");
   assert.match(response.html, /twitter:card" content="summary_large_image"/);
   assert.ok(!response.html.includes("og:video"));
+  assert.equal(calls.fetch[0].init.headers["User-Agent"], "facebookexternalhit/1.1");
 });
 
 test("a fresh cached embed is served without fetching or spending budget", async () => {

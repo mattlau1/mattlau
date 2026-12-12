@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseInstagramEmbedHtml } from "../dist/embed/instagram.js";
-import { parseTweetJson } from "../dist/embed/x.js";
+import { parseTweetJson, syndicationToken } from "../dist/embed/x.js";
 import { parseTikTokHtml } from "../dist/embed/tiktok.js";
 import { buildTags } from "../dist/embed/renderPage.js";
 import { fixture } from "./embedHelpers.mjs";
@@ -49,13 +49,45 @@ test("X parser rejects tombstones, non-JSON and media from other hosts", () => {
   assert.equal(embed.image, undefined);
 });
 
-test("TikTok parser gives an image card and ignores a challenge page", () => {
-  const embed = parseTikTokHtml(fixture("tiktok-video-page.html"), "7106594312292453675");
+test("TikTok parser reads the crawler card of a real video", () => {
+  const embed = parseTikTokHtml(fixture("tiktok-crawler-page.html"), "7231338487075638570", "tiktok");
   assert.equal(embed.title, "TikTok (@tiktok)");
+  assert.equal(embed.description, "Watch the full video now! TikTok");
   assert.equal(embed.video, undefined);
-  assert.match(embed.image, /tiktokcdn-us\.com/);
-  assert.equal(parseTikTokHtml(fixture("tiktok-video-page.html"), "999"), undefined);
+  assert.match(embed.image, /^https:\/\/[^/]+\.tiktokcdn\.com\/.+\.jpeg\?.*&.*x-signature=/);
+});
+
+test("TikTok parser rejects another video, the generic page and a challenge page", () => {
+  assert.equal(parseTikTokHtml(fixture("tiktok-crawler-page.html"), "999", "tiktok"), undefined);
+  assert.equal(parseTikTokHtml(fixture("tiktok-generic-page.html"), "6944008020592463109", "khaby.lame"), undefined);
   assert.equal(parseTikTokHtml("<html><body>Please wait...</body></html>", "1"), undefined);
+});
+
+test("X parser reads a real video tweet from NASA", () => {
+  const embed = parseTweetJson(fixture("x-nasa-video-tweet.json"));
+  assert.equal(embed.title, "NASA (@NASA)");
+  assert.deepEqual([embed.video.width, embed.video.height], [1280, 720]);
+  assert.match(embed.video.url, /^https:\/\/video\.twimg\.com\/.+\.mp4$/);
+  assert.match(embed.image, /^https:\/\/pbs\.twimg\.com\//);
+});
+
+test("X parser decodes HTML entities in a real photo tweet", () => {
+  const embed = parseTweetJson(fixture("x-webb-photo-tweet.json"));
+  assert.equal(embed.title, "NASA Webb Telescope (@NASAWebb)");
+  assert.match(embed.description, /deepest & sharpest/);
+  assert.ok(!embed.description.includes("&amp;"));
+  assert.match(embed.image, /^https:\/\/pbs\.twimg\.com\/media\//);
+});
+
+test("the syndication token matches the one X's own embed script derives", () => {
+  assert.equal(syndicationToken("1585841080431321088"), ((1585841080431321088 / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, ""));
+  assert.ok(/^[a-z0-9]+$/.test(syndicationToken("791691872846680065")));
+});
+
+test("video embeds put the real poster in twitter:image, never a placeholder", () => {
+  const embed = parseTweetJson(fixture("x-nasa-video-tweet.json"));
+  const image = buildTags(embed, "https://x.com/a/status/1").find(([, key]) => key === "twitter:image");
+  assert.equal(image[2], embed.image);
 });
 
 test("video embeds carry the tags Discord needs for an inline mp4", () => {
