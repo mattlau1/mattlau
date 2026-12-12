@@ -29,13 +29,15 @@ describe("postJson", () => {
 });
 
 describe("describeApiError", () => {
-  it("keeps the per-IP 429 as a wait message", () => {
-    expect(describeApiError(429, "x").title).toBe("Too many requests");
+  it("tells a 429 with Retry-After to try again shortly", () => {
+    expect(describeApiError(429, "x", "60").desc).toBe("Too many requests, try again shortly");
   });
 
-  it("reports a 503 or a missing response as the service being unavailable", () => {
-    expect(describeApiError(503, "x").title).toBe("Service temporarily unavailable");
-    expect(describeApiError(undefined, "x").title).toBe("Service temporarily unavailable");
+  it("reports a 429 without Retry-After, a 503 or a network failure as paused", () => {
+    const paused = "The service is paused or unavailable, try again later";
+    expect(describeApiError(429, "x").desc).toBe(paused);
+    expect(describeApiError(503, "x").desc).toBe(paused);
+    expect(describeApiError(undefined, "x").desc).toBe(paused);
   });
 
   it("uses the fallback for other statuses", () => {

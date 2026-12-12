@@ -57,7 +57,7 @@ export const Shorten: React.FC<ShortenProps> = () => {
         if (err.response?.status === 400) {
           setInvalidLinkAlert();
         } else {
-          const message = describeApiError(err.response?.status, "The link could not be shortened. Please try again later.");
+          const message = describeApiError(err.response?.status, "The link could not be shortened. Please try again later.", err.response?.headers?.["retry-after"]);
           setAlertTitle(message.title);
           setAlertDesc(message.desc);
           setAlertType(AlertType.ERROR);
@@ -90,7 +90,7 @@ export const Shorten: React.FC<ShortenProps> = () => {
         if (err.response?.status === 404) {
           setInvalidLinkAlert();
         } else {
-          const message = describeApiError(err.response?.status, "The click count could not be loaded.");
+          const message = describeApiError(err.response?.status, "The click count could not be loaded.", err.response?.headers?.["retry-after"]);
           setAlertTitle(message.title);
           setAlertDesc(message.desc);
           setAlertType(AlertType.ERROR);
