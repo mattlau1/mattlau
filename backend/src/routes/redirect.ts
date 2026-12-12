@@ -3,7 +3,7 @@ import { recordClick } from "../shortUrls";
 import { asyncHandler } from "../asyncHandler";
 import { resolveCrawlerResponse } from "../embed/resolveCrawler";
 import { liveEmbedDeps } from "../embed/liveDeps";
-import { EmbedDeps } from "../embed/types";
+import { CrawlerResponse, EmbedDeps } from "../embed/types";
 
 const SITE_URL = process.env.SITE_URL || "https://www.mattlau.dev";
 
@@ -13,6 +13,12 @@ const CRAWLER_UA =
 export const isValidCode = (code: string) => /^[A-Za-z0-9_-]{1,64}$/.test(code);
 
 export const isDiscordbot = (userAgent: string | undefined) => !!userAgent && /discordbot/i.test(userAgent);
+
+const discordRedirectTarget = (response: Extract<CrawlerResponse, { kind: "html" }>) => {
+  if (response.playerPage) return undefined;
+  if (response.platform === "instagram") return response.mediaUrl;
+  return response.mediaUrl ?? response.fullURL;
+};
 
 export const isCrawler = (userAgent: string | undefined) => !!userAgent && CRAWLER_UA.test(userAgent);
 
@@ -33,8 +39,9 @@ export const createRedirectRouter = (embedDeps: EmbedDeps) => {
       if (isCrawler(userAgent)) {
         const crawlerResponse = await resolveCrawlerResponse(shortenedURL, embedDeps, { youtube: isDiscordbot(userAgent) });
         if (crawlerResponse.kind === "html") {
-          if (isDiscordbot(userAgent) && !crawlerResponse.playerPage) {
-            res.redirect(302, crawlerResponse.mediaUrl ?? crawlerResponse.fullURL);
+          const discordRedirect = isDiscordbot(userAgent) ? discordRedirectTarget(crawlerResponse) : undefined;
+          if (discordRedirect) {
+            res.redirect(302, discordRedirect);
             return;
           }
           res.status(200).type("html").send(crawlerResponse.html);
