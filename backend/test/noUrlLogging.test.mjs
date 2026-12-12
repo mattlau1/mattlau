@@ -12,6 +12,9 @@ const sourceFiles = (dir) =>
 const ALLOWED_LOG_LINES = [
   'console.error("Unhandled error", err?.name)',
   'console.error("saveEmbed failed", e?.name)',
+  'console.warn("media url ignored", field, "not-instagram")',
+  'console.warn("media url ignored", field, result.reason)',
+  'console.error("media url save failed", e?.name)',
   "console.log(`Listening on ${port}`)",
   'console.error("Usage: node scripts/scrub-stored-urls.mjs [--apply] [--resolve-shares]")',
   'console.error("--resolve-shares needs --apply")',

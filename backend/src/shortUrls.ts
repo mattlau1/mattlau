@@ -2,6 +2,7 @@ import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/li
 import randomWords from "random-words";
 import { doc, isConditionFailure, requireEnv } from "./dynamo";
 import type { StoredEmbed } from "./embed/types";
+import type { AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
 
 const FULL_URL_INDEX = "fullURL-index";
 
@@ -22,13 +23,41 @@ export const findCodeByFullURL = async (fullURL: string) => {
   return res.Items?.[0]?.code as string | undefined;
 };
 
-export const createShortUrl = async (code: string, fullURL: string) => {
+export const createShortUrl = async (code: string, fullURL: string, media?: RequestedMedia) => {
   try {
     await doc.send(
       new PutCommand({
         TableName: table(),
-        Item: { code, fullURL, clicks: 0 },
+        Item: {
+          code,
+          fullURL,
+          clicks: 0,
+          videoUrl: media?.video?.url,
+          videoExpiresAt: media?.video?.expiresAt,
+          imageUrl: media?.image?.url,
+          imageExpiresAt: media?.image?.expiresAt,
+        },
         ConditionExpression: "attribute_not_exists(code)",
+      })
+    );
+    return true;
+  } catch (e) {
+    if (isConditionFailure(e)) return false;
+    throw e;
+  }
+};
+
+export const saveMediaUrl = async (code: string, kind: MediaKind, media: AcceptedMediaUrl) => {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: table(),
+        Key: { code },
+        UpdateExpression: "SET #url = :url, #expiresAt = :expiresAt",
+        ConditionExpression:
+          "attribute_exists(code) AND (attribute_not_exists(#expiresAt) OR #expiresAt < :expiresAt)",
+        ExpressionAttributeNames: { "#url": `${kind}Url`, "#expiresAt": `${kind}ExpiresAt` },
+        ExpressionAttributeValues: { ":url": media.url, ":expiresAt": media.expiresAt },
       })
     );
     return true;
@@ -76,11 +105,11 @@ export const getLinkForCrawler = async (code: string) => {
     new GetCommand({
       TableName: table(),
       Key: { code },
-      ProjectionExpression: "fullURL, embed, embedExpiresAt",
+      ProjectionExpression: "fullURL, embed, embedExpiresAt, videoUrl, imageUrl",
     })
   );
   return res.Item as
-    | { fullURL: string; embed?: StoredEmbed; embedExpiresAt?: number }
+    | { fullURL: string; embed?: StoredEmbed; embedExpiresAt?: number; videoUrl?: string; imageUrl?: string }
     | undefined;
 };
 

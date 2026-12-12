@@ -3,7 +3,8 @@ import { LimitedFetchOptions } from "./fetchLimited";
 import { parsePost } from "./parsePost";
 import { renderEmbedPage, renderYouTubePage } from "./renderPage";
 import { fetchTikTok } from "./tiktok";
-import { CrawlerResponse, EmbedData, EmbedDeps, PostRef, StoredEmbed } from "./types";
+import { acceptSignedMediaUrl } from "./signedMediaUrl";
+import { CrawlerResponse, EmbedData, EmbedDeps, LinkRecord, PostRef, StoredEmbed } from "./types";
 import { fetchX } from "./x";
 import { fetchYouTube } from "./youtube";
 
@@ -23,6 +24,20 @@ const fetchEmbed = (post: PostRef, options: LimitedFetchOptions): Promise<EmbedD
   }
 };
 
+const FALLBACK_VIDEO_WIDTH = 720;
+const FALLBACK_VIDEO_HEIGHT = 1280;
+
+const withStoredMedia = (embed: StoredEmbed | undefined, link: LinkRecord, post: PostRef, nowSeconds: number): StoredEmbed | undefined => {
+  if (!embed || post.platform !== "instagram") return embed;
+  const image = !embed.image && link.imageUrl !== undefined ? acceptSignedMediaUrl(link.imageUrl, nowSeconds) : undefined;
+  const video = !embed.video && link.videoUrl !== undefined ? acceptSignedMediaUrl(link.videoUrl, nowSeconds) : undefined;
+  if (!image?.ok && !video?.ok) return embed;
+  const merged: EmbedData = { ...embed };
+  if (image?.ok) merged.image = image.media.url;
+  if (video?.ok) merged.video = { url: video.media.url, width: FALLBACK_VIDEO_WIDTH, height: FALLBACK_VIDEO_HEIGHT };
+  return merged;
+};
+
 const respond = (embed: StoredEmbed | undefined, fullURL: string, post: PostRef): CrawlerResponse => {
   if (!embed) return { kind: "redirect", url: fullURL };
   if (post.platform === "youtube") {
@@ -40,7 +55,7 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, opti
 
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
   if (link.embed !== undefined && (link.embedExpiresAt ?? 0) > nowSeconds) {
-    return respond(link.embed, link.fullURL, post);
+    return respond(withStoredMedia(link.embed, link, post, nowSeconds), link.fullURL, post);
   }
 
   try {
@@ -54,7 +69,7 @@ export const resolveCrawlerResponse = async (code: string, deps: EmbedDeps, opti
       }).catch(() => undefined)) ?? null;
     const ttl = embed ? EMBED_TTL_SECONDS : FAILED_EMBED_TTL_SECONDS;
     await deps.saveEmbed(code, embed, nowSeconds + ttl).catch((e) => console.error("saveEmbed failed", e?.name));
-    return respond(embed, link.fullURL, post);
+    return respond(withStoredMedia(embed, link, post, nowSeconds), link.fullURL, post);
   } catch (_) {
     return respond(undefined, link.fullURL, post);
   }
