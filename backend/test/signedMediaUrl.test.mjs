@@ -312,7 +312,7 @@ test("a fresh videoUrl from a re-shorten shows through a still-cached card", asy
   assert.equal(calls.fetch.length, 0);
 });
 
-test("a stored videoUrl without an image, on a failed embed, or off Instagram changes nothing", async () => {
+test("a stored videoUrl without an image or off Instagram changes nothing, and on a failed embed it alone makes the card", async () => {
   const noImage = crawlerWith({
     videoUrl: videoUrl(),
     embed: { platform: "instagram", title: "@x", description: "" },
@@ -323,7 +323,9 @@ test("a stored videoUrl without an image, on a failed embed, or off Instagram ch
   assert.ok(!noImageHtml.includes("og:image"));
 
   const failed = crawlerWith({ videoUrl: videoUrl() }, { fetch: async () => okResponse("<html>Log in</html>") });
-  assert.deepEqual(await resolveCrawlerResponse("abc", failed.deps), { kind: "redirect", url: REEL_FULL_URL });
+  const failedResponse = await resolveCrawlerResponse("abc", failed.deps);
+  assert.equal(failedResponse.kind, "html");
+  assert.equal(failedResponse.mediaUrl, videoUrl());
 
   const x = makeDeps({
     loadLink: async () => ({
