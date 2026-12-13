@@ -59,25 +59,28 @@ test("Discordbot gets the og:video page for an Instagram video", async () => {
   });
 });
 
-test("Discordbot with an X video is still redirected to the video file", async () => {
+test("Discordbot with an X video gets the card page with a Mastodon activity link", async () => {
   const X_VIDEO = "https://video.twimg.com/v.mp4";
   const { deps } = makeDeps({ loadLink: async () => ({ fullURL: "https://x.com/i/status/20", embed: { platform: "x", title: "t", description: "d", video: { url: X_VIDEO, width: 1, height: 1 } }, embedExpiresAt: 1_800_000_600 }) });
   await withServer(deps, async (base) => {
     const res = await get(base, "Discordbot/2.0");
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), X_VIDEO);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /<meta property="og:video" content="https:\/\/video.twimg.com\/v.mp4">/);
+    assert.match(html, /<meta property="og:description" content="d">/);
+    assert.match(html, /<link href="https:\/\/127.0.0.1:\d+\/users\/x\/statuses\/20" rel="alternate" type="application\/activity\+json">/);
   });
 });
 
 const X_POST = "https://x.com/i/status/20";
 const xLink = { loadLink: async () => ({ fullURL: X_POST, embed: { platform: "x", title: "t", description: "d" }, embedExpiresAt: 1_800_000_600 }) };
 
-test("Discordbot with no video is redirected to the original post", async () => {
+test("Discordbot with an X post without video gets the card page", async () => {
   const { deps } = makeDeps(xLink);
   await withServer(deps, async (base) => {
     const res = await get(base, "Discordbot/2.0");
-    assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), X_POST);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /<link rel="canonical" href="https:\/\/x.com\/i\/status\/20">/);
   });
 });
 
@@ -127,5 +130,28 @@ test("other crawlers keep the og page even with a video", async () => {
       assert.equal(res.status, 200, ua);
       assert.match(await res.text(), /og:video/);
     }
+  });
+});
+
+test("the Mastodon status route maps a syndicated tweet to text plus media attachments", async () => {
+  const tweet = {
+    __typename: "Tweet",
+    text: "hello &amp; world https://t.co/abc",
+    created_at: "2022-10-26T18:00:00.000Z",
+    lang: "en",
+    user: { screen_name: "someone", name: "Some One", id_str: "7", profile_image_url_https: "https://pbs.twimg.com/a.jpg" },
+    mediaDetails: [
+      { type: "video", media_url_https: "https://pbs.twimg.com/t.jpg", original_info: { width: 640, height: 360 }, video_info: { variants: [{ content_type: "video/mp4", bitrate: 1, url: "https://video.twimg.com/v.mp4" }] } },
+      { type: "photo", media_url_https: "https://pbs.twimg.com/p.jpg", original_info: { width: 10, height: 20 } },
+    ],
+  };
+  const { deps } = makeDeps({ fetch: async () => new Response(JSON.stringify(tweet), { status: 200 }) });
+  await withServer(deps, async (base) => {
+    const res = await fetch(`${base}/api/v1/statuses/20`);
+    assert.equal(res.status, 200);
+    const status = await res.json();
+    assert.equal(status.content, "<p>hello &amp; world</p>");
+    assert.equal(status.account.username, "someone");
+    assert.deepEqual(status.media_attachments.map((a) => [a.type, a.url]), [["video", "https://video.twimg.com/v.mp4"], ["image", "https://pbs.twimg.com/p.jpg"]]);
   });
 });
