@@ -1,4 +1,4 @@
-import { consumeFetchBudget, consumeWaitBudget } from "./fetchBudget";
+import { consumeFetchBudget, consumeStatusBudget, consumeWaitBudget } from "./fetchBudget";
 import { LIVE_WAIT_TIMING, realSleep } from "../pendingLink";
 import { EmbedDeps } from "./types";
 import { getLinkForCrawler, saveEmbed } from "../shortUrls";
@@ -9,6 +9,7 @@ export const liveEmbedDeps: EmbedDeps = {
   loadLink: getLinkForCrawler,
   saveEmbed,
   consumeFetchBudget,
+  consumeStatusBudget,
   consumeWaitBudget,
   sleep: realSleep,
   waitTiming: LIVE_WAIT_TIMING,

@@ -48,6 +48,7 @@ export interface EmbedDeps {
   waitTiming?: WaitTiming;
   saveEmbed(code: string, embed: StoredEmbed, expiresAtSeconds: number): Promise<void>;
   consumeFetchBudget(nowMs: number): Promise<boolean>;
+  consumeStatusBudget(nowMs: number): Promise<boolean>;
   fetch: typeof fetch;
   nowMs(): number;
   timeoutMs: number;

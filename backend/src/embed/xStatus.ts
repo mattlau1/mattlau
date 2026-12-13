@@ -8,6 +8,11 @@ const X_MEDIA_HOSTS = ["twimg.com"];
 const TWEET_ID = /^[0-9]{1,20}$/;
 const TRAILING_SHORT_LINKS = /(?:\s*https:\/\/t\.co\/[A-Za-z0-9]+)+\s*$/;
 const AUTHOR_TITLE = /^(.*) \(@([A-Za-z0-9_]{1,15})\)$/;
+const URL_HANDLE = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\//i;
+const NOT_HANDLES = new Set(["i", "intent", "home", "search"]);
+const UNKNOWN_AUTHOR_NAME = "x.com";
+const SNOWFLAKE_EPOCH_MS = BigInt("1288834974657");
+const FIRST_SNOWFLAKE_ID = BigInt("29700859247");
 const FALLBACK_WIDTH = 1280;
 const FALLBACK_HEIGHT = 720;
 
@@ -47,6 +52,7 @@ interface Author {
   displayName: string;
   id: string;
   avatar: string | null;
+  profileUrl?: string;
 }
 
 interface Attachment {
@@ -123,9 +129,33 @@ const quoteHtml = (quoted: Tweet) => {
   return `<p>Quoting ${escapeHtml(`${author.displayName} (@${author.username})`)}:<br>${htmlLines(cleanText(quoted.text))}</p>`;
 };
 
-const isoDate = (value: unknown) => {
-  const date = new Date(typeof value === "string" ? value : 0);
-  return Number.isNaN(date.getTime()) ? new Date(0).toISOString() : date.toISOString();
+export const snowflakeTimeMs = (tweetId: string): number | undefined => {
+  if (!TWEET_ID.test(tweetId)) return undefined;
+  const id = BigInt(tweetId);
+  return id >= FIRST_SNOWFLAKE_ID ? Number((id >> BigInt(22)) + SNOWFLAKE_EPOCH_MS) : undefined;
+};
+
+const validIso = (value: unknown) => {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) || date.getTime() <= 0 ? undefined : date.toISOString();
+};
+
+const createdAt = (stated: unknown, tweetId: string, fallbackMs: number) =>
+  validIso(stated) ?? validIso(snowflakeTimeMs(tweetId)) ?? new Date(fallbackMs).toISOString();
+
+const handleFromUrl = (url: string) => {
+  const handle = URL_HANDLE.exec(url)?.[1];
+  return handle && !NOT_HANDLES.has(handle.toLowerCase()) ? handle : undefined;
+};
+
+const embedAuthor = (title: string, fullURL: string): Author => {
+  const match = AUTHOR_TITLE.exec(title);
+  if (match) return { username: match[2], displayName: match[1] || match[2], id: match[2], avatar: null };
+  const handle = handleFromUrl(fullURL);
+  const displayName = title.trim() || (handle ? `@${handle}` : "X");
+  if (handle) return { username: handle, displayName, id: handle, avatar: null };
+  return { username: UNKNOWN_AUTHOR_NAME, displayName, id: UNKNOWN_AUTHOR_NAME, avatar: null, profileUrl: fullURL };
 };
 
 const buildStatus = (id: string, url: string, author: Author, content: string, media: Attachment[], createdAt: string, language: string | null) => ({
@@ -148,8 +178,8 @@ const buildStatus = (id: string, url: string, author: Author, content: string, m
     display_name: author.displayName,
     username: author.username,
     acct: author.username,
-    url: `https://x.com/${author.username}`,
-    uri: `https://x.com/${author.username}`,
+    url: author.profileUrl ?? `https://x.com/${author.username}`,
+    uri: author.profileUrl ?? `https://x.com/${author.username}`,
     avatar: author.avatar,
     avatar_static: author.avatar,
     locked: false,
@@ -167,7 +197,7 @@ const buildStatus = (id: string, url: string, author: Author, content: string, m
 
 export type XStatus = ReturnType<typeof buildStatus>;
 
-export const parseTweetStatus = (json: string, statusId: string): XStatus | undefined => {
+export const parseTweetStatus = (json: string, statusId: string, fallbackMs: number): XStatus | undefined => {
   try {
     const tweet = asTweet(JSON.parse(json));
     if (!tweet) return undefined;
@@ -178,32 +208,29 @@ export const parseTweetStatus = (json: string, statusId: string): XStatus | unde
     const media = own.length || !quoted ? own : tweetAttachments(quoted, `${statusId}q`);
     const content = `<p>${htmlLines(cleanText(tweet.text))}</p>${quoted ? quoteHtml(quoted) : ""}`;
     const language = typeof tweet.lang === "string" ? tweet.lang : null;
-    return buildStatus(statusId, `https://x.com/${author.username}/status/${tweetId}`, author, content, media, isoDate(tweet.created_at), language);
+    return buildStatus(statusId, `https://x.com/${author.username}/status/${tweetId}`, author, content, media, createdAt(tweet.created_at, tweetId, fallbackMs), language);
   } catch (_) {
     return undefined;
   }
 };
 
-export const statusFromEmbed = (statusId: string, embed: EmbedData, fullURL: string): XStatus => {
-  const match = AUTHOR_TITLE.exec(embed.title);
-  const author: Author = match
-    ? { username: match[2], displayName: match[1] || match[2], id: match[2], avatar: null }
-    : { username: "x", displayName: embed.title || "X", id: "x", avatar: null };
+export const statusFromEmbed = (statusId: string, embed: EmbedData, fullURL: string, tweetId: string, fallbackMs: number): XStatus => {
+  const author = embedAuthor(embed.title, fullURL);
   const media = embed.video
     ? [makeAttachment(`${statusId}0`, "video", embed.video.url, embed.image, embed.video.width, embed.video.height)]
     : embed.image
       ? [makeAttachment(`${statusId}0`, "image", embed.image, embed.image, FALLBACK_WIDTH, FALLBACK_HEIGHT)]
       : [];
-  return buildStatus(statusId, fullURL, author, `<p>${htmlLines(embed.description)}</p>`, media, new Date(0).toISOString(), null);
+  return buildStatus(statusId, fullURL, author, `<p>${htmlLines(embed.description)}</p>`, media, createdAt(undefined, tweetId, fallbackMs), null);
 };
 
-export const fetchXStatus = async (statusId: string, tweetId: string, options: LimitedFetchOptions) => {
+export const fetchXStatus = async (statusId: string, tweetId: string, fallbackMs: number, options: LimitedFetchOptions) => {
   if (!TWEET_ID.test(tweetId)) return undefined;
   const json = await fetchLimitedText(
     `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${syndicationToken(tweetId)}`,
     options
   );
-  return json ? parseTweetStatus(json, statusId) : undefined;
+  return json ? parseTweetStatus(json, statusId, fallbackMs) : undefined;
 };
 
 export const activityLink = (host: string, statusId: string) =>

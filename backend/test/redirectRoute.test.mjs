@@ -254,10 +254,131 @@ test("deleted, protected or unreachable tweets fall back to the stored card, nev
       assert.deepEqual(status.media_attachments.map((a) => [a.type, a.url, a.preview_url]), [["video", "https://video.twimg.com/v.mp4", "https://pbs.twimg.com/t.jpg"]]);
     });
   }
-  const capped = xDeps(tweetJson(), { ...storedXLink, consumeFetchBudget: async () => false });
+  const capped = xDeps(tweetJson(), { ...storedXLink, consumeStatusBudget: async () => false });
   await withServer(capped.deps, async (base) => {
-    assert.equal((await getStatus(base)).status, 200);
+    const res = await getStatus(base);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).content, "<p>stored text</p>");
     assert.deepEqual(capped.fetched, []);
+  });
+});
+
+const SNOWFLAKE_POST = "https://x.com/someone/status/1585341984679469056";
+const deletedTweet = (extra = {}) => xDeps(() => new Response("", { status: 404 }), { ...storedXLink, ...extra });
+
+test("repeat GETs on a deleted tweet spend one status-route unit and none of the site-wide fetch budget", async () => {
+  const { deps, calls, fetched } = deletedTweet();
+  await withServer(deps, async (base) => {
+    for (let i = 0; i < 10; i += 1) {
+      const res = await getStatus(base);
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).content, "<p>stored text</p>");
+    }
+  });
+  assert.equal(fetched.length, 1);
+  assert.equal(calls.statusBudget, 1);
+  assert.equal(calls.budget, 0);
+});
+
+test("concurrent GETs for one code share a single syndication fetch and budget unit", async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { deps, calls, fetched } = xDeps(async () => {
+    await gate;
+    return new Response(JSON.stringify(tweetJson()), { status: 200 });
+  });
+  await withServer(deps, async (base) => {
+    const responses = Array.from({ length: 10 }, () => getStatus(base));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    for (const res of await Promise.all(responses)) {
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).account.username, "someone");
+    }
+  });
+  assert.equal(fetched.length, 1);
+  assert.equal(calls.statusBudget, 1);
+  assert.equal(calls.budget, 0);
+});
+
+test("a failed status lookup is retried only after the negative cache expires", async () => {
+  let now = 1_800_000_000_000;
+  const { deps, calls } = deletedTweet({ nowMs: () => now });
+  await withServer(deps, async (base) => {
+    await getStatus(base);
+    now += 299_000;
+    await getStatus(base);
+    assert.equal(calls.statusBudget, 1);
+    now += 2_000;
+    await getStatus(base);
+    assert.equal(calls.statusBudget, 2);
+  });
+  assert.equal(calls.budget, 0);
+});
+
+test("unknown codes, non-X links and stored embed failures never touch syndication or any budget", async () => {
+  for (const loadLink of [async () => undefined, async () => ({ fullURL: "https://www.instagram.com/reel/CuE2WNQs6vH/" }), async () => ({ fullURL: X_POST, embed: null, embedExpiresAt: 1 })]) {
+    const { deps, calls, fetched } = xDeps(tweetJson(), { loadLink });
+    await withServer(deps, async (base) => {
+      for (let i = 0; i < 5; i += 1) assert.equal((await getStatus(base, `/api/v1/statuses/code${i}`)).status, 404);
+    });
+    assert.deepEqual(fetched, []);
+    assert.equal(calls.statusBudget, 0);
+    assert.equal(calls.budget, 0);
+  }
+});
+
+test("a flood across many X codes is bounded by the status route's own budget and leaves the site-wide budget untouched", async () => {
+  let statusUnits = 0;
+  const { deps, calls, fetched } = deletedTweet({
+    consumeStatusBudget: async () => {
+      statusUnits += 1;
+      return statusUnits <= 3;
+    },
+  });
+  await withServer(deps, async (base) => {
+    for (let i = 0; i < 40; i += 1) assert.equal((await getStatus(base, `/api/v1/statuses/flood${i}`)).status, 200);
+  });
+  assert.equal(fetched.length, 3);
+  assert.equal(calls.budget, 0);
+});
+
+test("the status route keeps serving fresh tweets when the site-wide fetch budget is spent", async () => {
+  const { deps, calls } = xDeps(tweetJson(), { consumeFetchBudget: async () => false });
+  await withServer(deps, async (base) => {
+    assert.equal((await (await getStatus(base)).json()).content, "<p>hello &amp; world</p>");
+  });
+  assert.equal(calls.statusBudget, 1);
+});
+
+test("the stored-card fallback dates the status from the tweet id and never invents an @x author", async () => {
+  const stored = (title, fullURL) => ({ loadLink: async () => ({ fullURL, embed: { platform: "x", title, description: "d" }, embedExpiresAt: 1 }) });
+  const dated = deletedTweet(stored("Some One (@someone)", SNOWFLAKE_POST));
+  await withServer(dated.deps, async (base) => {
+    assert.equal((await (await getStatus(base)).json()).created_at, "2022-10-26T18:45:58.034Z");
+  });
+  const undated = deletedTweet(stored("Some One (@someone)", X_POST));
+  await withServer(undated.deps, async (base) => {
+    assert.equal((await (await getStatus(base)).json()).created_at, new Date(1_800_000_000_000).toISOString());
+  });
+  const fromUrl = deletedTweet(stored("odd title", SNOWFLAKE_POST));
+  await withServer(fromUrl.deps, async (base) => {
+    const { account } = await (await getStatus(base)).json();
+    assert.deepEqual([account.display_name, account.username, account.url], ["odd title", "someone", "https://x.com/someone"]);
+  });
+  const anonymous = deletedTweet(stored("", X_POST));
+  await withServer(anonymous.deps, async (base) => {
+    const { account } = await (await getStatus(base)).json();
+    assert.deepEqual([account.display_name, account.username, account.url], ["X", "x.com", X_POST]);
+  });
+});
+
+test("a syndicated tweet without a usable created_at is dated from its id", async () => {
+  const { deps } = xDeps(tweetJson({ id_str: "1585341984679469056", created_at: "garbage" }));
+  await withServer(deps, async (base) => {
+    assert.equal((await (await getStatus(base)).json()).created_at, "2022-10-26T18:45:58.034Z");
   });
 });
 

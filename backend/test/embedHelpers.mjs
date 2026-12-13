@@ -21,7 +21,7 @@ export const streamOf = (text, chunkBytes = 4096) => {
 export const okResponse = (text) => ({ status: 200, body: streamOf(text) });
 
 export const makeDeps = (overrides = {}) => {
-  const calls = { fetch: [], saved: [], budget: 0 };
+  const calls = { fetch: [], saved: [], budget: 0, statusBudget: 0 };
   const deps = {
     loadLink: async () => ({ fullURL: "https://www.instagram.com/reel/CuE2WNQs6vH/" }),
     saveEmbed: async (code, embed, expiresAt) => {
@@ -29,6 +29,10 @@ export const makeDeps = (overrides = {}) => {
     },
     consumeFetchBudget: async () => {
       calls.budget += 1;
+      return true;
+    },
+    consumeStatusBudget: async () => {
+      calls.statusBudget += 1;
       return true;
     },
     fetch: async (url, init) => {

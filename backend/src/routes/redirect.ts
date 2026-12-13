@@ -12,6 +12,7 @@ const SITE_URL = process.env.SITE_URL || "https://www.mattlau.dev";
 const PUBLIC_HOST = new URL(SITE_URL).host;
 const STATUS_CACHE_SECONDS = 600;
 const FALLBACK_CACHE_SECONDS = 60;
+const FAILED_STATUS_CACHE_SECONDS = 300;
 const STATUS_CACHE_ENTRIES = 100;
 
 const CRAWLER_UA =
@@ -70,11 +71,14 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
     })
   );
 
-  const statusCache = new Map<string, { status: XStatus; expiresAtMs: number }>();
+  const statusCache = new Map<string, { status: XStatus | undefined; expiresAtMs: number }>();
+  const inFlight = new Map<string, Promise<XStatus | undefined>>();
 
-  const rememberStatus = (tweetId: string, status: XStatus, nowMs: number) => {
+  const remember = (key: string, status: XStatus | undefined, nowMs: number) => {
+    statusCache.delete(key);
     if (statusCache.size >= STATUS_CACHE_ENTRIES) statusCache.delete(statusCache.keys().next().value as string);
-    statusCache.set(tweetId, { status, expiresAtMs: nowMs + STATUS_CACHE_SECONDS * 1000 });
+    const ttlSeconds = status ? STATUS_CACHE_SECONDS : FAILED_STATUS_CACHE_SECONDS;
+    statusCache.set(key, { status, expiresAtMs: nowMs + ttlSeconds * 1000 });
   };
 
   const sendJson = (res: Response, status: XStatus, maxAgeSeconds: number) => {
@@ -87,17 +91,26 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
     res.sendStatus(404);
   };
 
-  const freshStatus = async (code: string, tweetId: string, nowMs: number) => {
-    const cached = statusCache.get(`${code}:${tweetId}`);
-    if (cached && cached.expiresAtMs > nowMs) return cached.status;
-    if (!(await embedDeps.consumeFetchBudget(nowMs))) return undefined;
-    const status = await fetchXStatus(code, tweetId, {
+  const fetchUnderStatusBudget = async (key: string, code: string, tweetId: string, nowMs: number) => {
+    if (!(await embedDeps.consumeStatusBudget(nowMs))) return undefined;
+    const status = await fetchXStatus(code, tweetId, nowMs, {
       fetch: embedDeps.fetch,
       timeoutMs: embedDeps.timeoutMs,
       headers: { Accept: "application/json" },
-    });
-    if (status) rememberStatus(`${code}:${tweetId}`, status, nowMs);
+    }).catch(() => undefined);
+    remember(key, status, nowMs);
     return status;
+  };
+
+  const freshStatus = (code: string, tweetId: string, nowMs: number) => {
+    const key = `${code}:${tweetId}`;
+    const cached = statusCache.get(key);
+    if (cached && cached.expiresAtMs > nowMs) return Promise.resolve(cached.status);
+    const pending = inFlight.get(key);
+    if (pending) return pending;
+    const started = fetchUnderStatusBudget(key, code, tweetId, nowMs).finally(() => inFlight.delete(key));
+    inFlight.set(key, started);
+    return started;
   };
 
   const xStatusRoute = async (req: Request, res: Response) => {
@@ -105,17 +118,18 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
     try {
       const link = isValidCode(code) ? await embedDeps.loadLink(code, { consistent: false }) : undefined;
       const post = link?.fullURL ? parsePost(link.fullURL) : undefined;
-      if (!link?.fullURL || post?.platform !== "x") {
+      if (!link?.fullURL || post?.platform !== "x" || link.embed === null) {
         notFound(res);
         return;
       }
-      const status = await freshStatus(code, post.id, embedDeps.nowMs()).catch(() => undefined);
+      const nowMs = embedDeps.nowMs();
+      const status = await freshStatus(code, post.id, nowMs).catch(() => undefined);
       if (status) {
         sendJson(res, status, STATUS_CACHE_SECONDS);
         return;
       }
       if (link.embed) {
-        sendJson(res, statusFromEmbed(code, link.embed, link.fullURL), FALLBACK_CACHE_SECONDS);
+        sendJson(res, statusFromEmbed(code, link.embed, link.fullURL, post.id, nowMs), FALLBACK_CACHE_SECONDS);
         return;
       }
       notFound(res);
