@@ -214,3 +214,30 @@ test("an Instagram video without a poster image falls back to the caption card",
   assert.ok(html.includes('"og:title"'));
   assert.ok(html.includes('"og:video"'));
 });
+
+test("a stale poll without fullURL never replaces the newer observation and the later media is served", async () => {
+  const T0 = 1_800_000_000_000;
+  const pendingRow = { fullURL: IG_FULL_URL, mediaPendingUntil: T0 + 10_000 };
+  const staleRow = { reservedAt: T0 - 1000 };
+  const mediaRow = { fullURL: IG_FULL_URL, videoUrl: `https://scontent-syd2-1.cdninstagram.com/o1/v/t16/f2/m86/clip.mp4?efg=abc&oe=${(Math.floor(T0 / 1000) + 3600).toString(16)}&oh=00_x`, videoWidth: 720, videoHeight: 1280 };
+  const reads = [pendingRow, staleRow, staleRow, mediaRow];
+  const consistency = [];
+  let clock = T0;
+  const { deps } = makeDeps({
+    loadLink: async (code, options) => {
+      consistency.push(options.consistent);
+      return reads[Math.min(consistency.length - 1, reads.length - 1)];
+    },
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    nowMs: () => clock,
+    fetch: async () => okResponse(fixture("instagram-image-embed.html")),
+  });
+  const response = await resolveCrawlerResponse("abc", deps);
+  assert.deepEqual(consistency, [true, false, false, false]);
+  assert.equal(response.kind, "html");
+  assert.equal(response.fullURL, IG_FULL_URL);
+  assert.notEqual(response.pending, true);
+  assert.match(response.html, /og:video/);
+});
