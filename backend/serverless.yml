@@ -46,9 +46,16 @@ custom:
     sustainedInvocationsPerHour: 250
     reenableCron: cron(0 3 * * ? *)
     reenableTimezone: Australia/Sydney
+  costGuard:
+    accountDailyCostLimitUsd: 1
+    ceilingInvocationsPerHour: 2500
+params:
+  e2e:
+    costGuard: enabled
 resources:
   Conditions:
     HasCloudFrontDistribution: !Not [!Equals ["${param:cloudFrontDistributionArn, ''}", ""]]
+    CostGuardEnabled: !Equals ["${param:costGuard, 'disabled'}", "enabled"]
   Outputs:
     BackendFunctionUrl:
       Description: Origin URL for the CloudFront distribution (IAM-authenticated)
@@ -186,6 +193,100 @@ resources:
           Arn: arn:aws:scheduler:::aws-sdk:lambda:deleteFunctionConcurrency
           RoleArn: !GetAtt ReenableSchedulerRole.Arn
           Input: !Sub '{"FunctionName":"${AppLambdaFunction}"}'
+    CeilingAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Condition: CostGuardEnabled
+      DependsOn: CeilingAlarmInvokePermission
+      Properties:
+        AlarmName: ${self:service}-${sls:stage}-invocations-ceiling
+        AlarmDescription: Always-armed cost guard; never disable its actions, raise the ceiling in serverless.yml instead
+        Namespace: AWS/Lambda
+        MetricName: Invocations
+        Dimensions:
+          - Name: FunctionName
+            Value: !Ref AppLambdaFunction
+        Statistic: Sum
+        Period: 3600
+        EvaluationPeriods: 1
+        DatapointsToAlarm: 1
+        Threshold: ${self:custom.costGuard.ceilingInvocationsPerHour}
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - !GetAtt KillSwitchLambdaFunction.Arn
+    CeilingAlarmInvokePermission:
+      Type: AWS::Lambda::Permission
+      Condition: CostGuardEnabled
+      Properties:
+        Action: lambda:InvokeFunction
+        FunctionName: !Ref KillSwitchLambdaFunction
+        Principal: lambda.alarms.cloudwatch.amazonaws.com
+        SourceAccount: !Ref AWS::AccountId
+        SourceArn: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${self:service}-${sls:stage}-invocations-ceiling"
+    CostGuardTopic:
+      Type: AWS::SNS::Topic
+      Condition: CostGuardEnabled
+      Properties:
+        TopicName: ${self:service}-${sls:stage}-cost-guard
+    CostGuardTopicPolicy:
+      Type: AWS::SNS::TopicPolicy
+      Condition: CostGuardEnabled
+      Properties:
+        Topics:
+          - !Ref CostGuardTopic
+        PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: budgets.amazonaws.com
+              Action: SNS:Publish
+              Resource: !Ref CostGuardTopic
+              Condition:
+                StringEquals:
+                  aws:SourceAccount: !Ref AWS::AccountId
+                ArnLike:
+                  aws:SourceArn: !Sub "arn:${AWS::Partition}:budgets::${AWS::AccountId}:*"
+    CostGuardSubscription:
+      Type: AWS::SNS::Subscription
+      Condition: CostGuardEnabled
+      DependsOn: CostGuardInvokePermission
+      Properties:
+        Protocol: lambda
+        TopicArn: !Ref CostGuardTopic
+        Endpoint: !GetAtt KillSwitchLambdaFunction.Arn
+    CostGuardInvokePermission:
+      Type: AWS::Lambda::Permission
+      Condition: CostGuardEnabled
+      Properties:
+        Action: lambda:InvokeFunction
+        FunctionName: !Ref KillSwitchLambdaFunction
+        Principal: sns.amazonaws.com
+        SourceArn: !Ref CostGuardTopic
+    AccountDailyCostBudget:
+      Type: AWS::Budgets::Budget
+      Condition: CostGuardEnabled
+      DependsOn: CostGuardTopicPolicy
+      Properties:
+        Budget:
+          BudgetName: ${self:service}-${sls:stage}-account-daily-cost
+          BudgetType: COST
+          TimeUnit: DAILY
+          BudgetLimit:
+            Amount: ${self:custom.costGuard.accountDailyCostLimitUsd}
+            Unit: USD
+          CostTypes:
+            IncludeCredit: false
+            IncludeRefund: false
+        NotificationsWithSubscribers:
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 100
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - SubscriptionType: SNS
+                Address: !Ref CostGuardTopic
     ShortUrlsTable:
       Type: AWS::DynamoDB::Table
       Properties:

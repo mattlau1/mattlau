@@ -120,6 +120,21 @@ Target: stay inside AWS always-free allowances (hard $1/month), even under a flo
 - Caveat: under a flood the account's 10 concurrent executions can be taken by the backend, so the
   asynchronous alarm invocation of the kill Lambda may be throttled and retried by Lambda until a slot frees.
   Raising the account concurrency quota above 10 removes the contention.
+- Cost guard (stages with the `costGuard: enabled` param; only `e2e` by default, so prod gets no extra
+  action): two always-armed triggers that invoke the same `killSwitch` Lambda. Do not disable their
+  actions for a big test run; disable the burst or sustained alarm instead and raise
+  `custom.costGuard` if a run legitimately needs more.
+  - `mattlau-backend-e2e-invocations-ceiling`: at least 2,500 invocations in 3600 s. At about
+    $0.0017 per 1,000 invocations (256 MB, ~220 ms average, requests, GB-s and log ingestion at list
+    price), 2,500 an hour for a whole day is about $0.10, ten times under the budget below.
+  - `mattlau-backend-e2e-account-daily-cost`: an AWS Budgets daily COST budget of $1 for the whole
+    account (no cost allocation tag is active, so it cannot be scoped to the stage), credits and refunds
+    excluded, ACTUAL above 100% publishes to the `mattlau-backend-e2e-cost-guard` SNS topic, which
+    invokes the kill Lambda. Budgets data refreshes up to three times a day, 8 to 12 hours apart
+    (https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html), so this
+    catches slow leaks and spend outside Lambda, not floods. Budgets without actions are free
+    (https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/).
+  - The daily re-enable schedule also clears a cost-guard kill.
 
 Manual re-enable (and the check that it is engaged):
 ```
