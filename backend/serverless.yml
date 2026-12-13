@@ -52,10 +52,16 @@ custom:
 params:
   e2e:
     costGuard: enabled
+    ceilingGuard: enabled
+    billingMode: PAY_PER_REQUEST
+  dev:
+    ceilingGuard: enabled
 resources:
   Conditions:
     HasCloudFrontDistribution: !Not [!Equals ["${param:cloudFrontDistributionArn, ''}", ""]]
     CostGuardEnabled: !Equals ["${param:costGuard, 'disabled'}", "enabled"]
+    CeilingGuardEnabled: !Equals ["${param:ceilingGuard, 'disabled'}", "enabled"]
+    ProvisionedBilling: !Equals ["${param:billingMode, 'PROVISIONED'}", "PROVISIONED"]
   Outputs:
     BackendFunctionUrl:
       Description: Origin URL for the CloudFront distribution (IAM-authenticated)
@@ -195,7 +201,7 @@ resources:
           Input: !Sub '{"FunctionName":"${AppLambdaFunction}"}'
     CeilingAlarm:
       Type: AWS::CloudWatch::Alarm
-      Condition: CostGuardEnabled
+      Condition: CeilingGuardEnabled
       DependsOn: CeilingAlarmInvokePermission
       Properties:
         AlarmName: ${self:service}-${sls:stage}-invocations-ceiling
@@ -216,7 +222,7 @@ resources:
           - !GetAtt KillSwitchLambdaFunction.Arn
     CeilingAlarmInvokePermission:
       Type: AWS::Lambda::Permission
-      Condition: CostGuardEnabled
+      Condition: CeilingGuardEnabled
       Properties:
         Action: lambda:InvokeFunction
         FunctionName: !Ref KillSwitchLambdaFunction
@@ -290,10 +296,13 @@ resources:
     ShortUrlsTable:
       Type: AWS::DynamoDB::Table
       Properties:
-        BillingMode: PROVISIONED
+        BillingMode: ${param:billingMode, 'PROVISIONED'}
         ProvisionedThroughput:
-          ReadCapacityUnits: 14
-          WriteCapacityUnits: 11
+          Fn::If:
+            - ProvisionedBilling
+            - ReadCapacityUnits: 14
+              WriteCapacityUnits: 11
+            - !Ref AWS::NoValue
         AttributeDefinitions:
           - AttributeName: code
             AttributeType: S
@@ -310,18 +319,24 @@ resources:
             Projection:
               ProjectionType: KEYS_ONLY
             ProvisionedThroughput:
-              ReadCapacityUnits: 4
-              WriteCapacityUnits: 3
+              Fn::If:
+                - ProvisionedBilling
+                - ReadCapacityUnits: 4
+                  WriteCapacityUnits: 3
+                - !Ref AWS::NoValue
         TimeToLiveSpecification:
           AttributeName: reservationExpiresAt
           Enabled: true
     RateLimitsTable:
       Type: AWS::DynamoDB::Table
       Properties:
-        BillingMode: PROVISIONED
+        BillingMode: ${param:billingMode, 'PROVISIONED'}
         ProvisionedThroughput:
-          ReadCapacityUnits: 3
-          WriteCapacityUnits: 8
+          Fn::If:
+            - ProvisionedBilling
+            - ReadCapacityUnits: 3
+              WriteCapacityUnits: 8
+            - !Ref AWS::NoValue
         AttributeDefinitions:
           - AttributeName: id
             AttributeType: S
