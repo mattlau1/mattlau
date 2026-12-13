@@ -79,6 +79,12 @@ test("api paths go to the backend without the /api prefix", () => {
   assert.equal(route("/api").uri, "/");
 });
 
+test("Discord's Mastodon status fetch on the public host reaches the backend status route", () => {
+  origins.length = 0;
+  assert.equal(route("/api/v1/statuses/likeofblue", { ua: CRAWLER }).uri, "/v1/statuses/likeofblue");
+  assert.deepEqual(origins, []);
+});
+
 test("built assets pass through and everything else with a dot is a 404", () => {
   assert.equal(route(MAIN_JS).uri, MAIN_JS);
   assert.equal(route("/static/js/zzz.js").statusCode, 404);

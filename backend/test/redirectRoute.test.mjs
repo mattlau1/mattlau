@@ -68,7 +68,7 @@ test("Discordbot with an X video gets the card page with a Mastodon activity lin
     const html = await res.text();
     assert.match(html, /<meta property="og:video" content="https:\/\/video.twimg.com\/v.mp4">/);
     assert.match(html, /<meta property="og:description" content="d">/);
-    assert.match(html, /<link href="https:\/\/127.0.0.1:\d+\/users\/x\/statuses\/20" rel="alternate" type="application\/activity\+json">/);
+    assert.match(html, /<link href="https:\/\/www.mattlau.dev\/users\/x\/statuses\/abc" rel="alternate" type="application\/activity\+json">/);
   });
 });
 
@@ -133,25 +133,163 @@ test("other crawlers keep the og page even with a video", async () => {
   });
 });
 
+const tweetUser = { screen_name: "someone", name: "Some One", id_str: "7", profile_image_url_https: "https://pbs.twimg.com/a.jpg" };
+const videoDetail = { type: "video", media_url_https: "https://pbs.twimg.com/t.jpg", original_info: { width: 640, height: 360 }, video_info: { variants: [{ content_type: "video/mp4", bitrate: 1, url: "https://video.twimg.com/v.mp4" }] } };
+const photoDetail = { type: "photo", media_url_https: "https://pbs.twimg.com/p.jpg", original_info: { width: 10, height: 20 } };
+const tweetJson = (extra = {}) => ({ __typename: "Tweet", id_str: "20", text: "hello &amp; world https://t.co/abc", created_at: "2022-10-26T18:00:00.000Z", lang: "en", user: tweetUser, ...extra });
+const xDeps = (body, extra = {}) => {
+  const fetched = [];
+  const made = makeDeps({
+    ...xLink,
+    fetch: async (url) => {
+      fetched.push(url);
+      return typeof body === "function" ? body(url) : new Response(JSON.stringify(body), { status: 200 });
+    },
+    ...extra,
+  });
+  return { ...made, fetched };
+};
+const getStatus = (base, path = "/api/v1/statuses/abc") => fetch(`${base}${path}`);
+
 test("the Mastodon status route maps a syndicated tweet to text plus media attachments", async () => {
-  const tweet = {
-    __typename: "Tweet",
-    text: "hello &amp; world https://t.co/abc",
-    created_at: "2022-10-26T18:00:00.000Z",
-    lang: "en",
-    user: { screen_name: "someone", name: "Some One", id_str: "7", profile_image_url_https: "https://pbs.twimg.com/a.jpg" },
-    mediaDetails: [
-      { type: "video", media_url_https: "https://pbs.twimg.com/t.jpg", original_info: { width: 640, height: 360 }, video_info: { variants: [{ content_type: "video/mp4", bitrate: 1, url: "https://video.twimg.com/v.mp4" }] } },
-      { type: "photo", media_url_https: "https://pbs.twimg.com/p.jpg", original_info: { width: 10, height: 20 } },
-    ],
-  };
-  const { deps } = makeDeps({ fetch: async () => new Response(JSON.stringify(tweet), { status: 200 }) });
+  const { deps } = xDeps(tweetJson({ mediaDetails: [videoDetail, photoDetail] }));
   await withServer(deps, async (base) => {
-    const res = await fetch(`${base}/api/v1/statuses/20`);
+    const res = await getStatus(base);
     assert.equal(res.status, 200);
     const status = await res.json();
+    assert.equal(status.id, "abc");
+    assert.equal(status.url, "https://x.com/someone/status/20");
     assert.equal(status.content, "<p>hello &amp; world</p>");
     assert.equal(status.account.username, "someone");
     assert.deepEqual(status.media_attachments.map((a) => [a.type, a.url]), [["video", "https://video.twimg.com/v.mp4"], ["image", "https://pbs.twimg.com/p.jpg"]]);
+  });
+});
+
+test("the status route answers on the path CloudFront forwards after stripping /api", async () => {
+  const { deps } = xDeps(tweetJson());
+  await withServer(deps, async (base) => {
+    const res = await getStatus(base, "/v1/statuses/abc");
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).account.username, "someone");
+  });
+});
+
+test("the status route is keyed on short codes and never proxies arbitrary tweets", async () => {
+  for (const loadLink of [async () => undefined, async () => ({ fullURL: "https://www.instagram.com/reel/CuE2WNQs6vH/" }), async () => ({ reservedAt: 1 })]) {
+    const { deps, fetched } = xDeps(tweetJson(), { loadLink });
+    await withServer(deps, async (base) => {
+      const res = await getStatus(base, "/api/v1/statuses/1585341984679469056");
+      assert.equal(res.status, 404);
+      assert.deepEqual(fetched, []);
+    });
+  }
+  const { deps, fetched } = xDeps(tweetJson());
+  await withServer(deps, async (base) => {
+    assert.equal((await getStatus(base, "/api/v1/statuses/a.b")).status, 404);
+    assert.deepEqual(fetched, []);
+  });
+});
+
+test("the status JSON is cacheable and a repeat unfurl does not refetch syndication", async () => {
+  const { deps, fetched } = xDeps(tweetJson());
+  await withServer(deps, async (base) => {
+    const first = await getStatus(base);
+    assert.equal(first.headers.get("cache-control"), "public, max-age=600");
+    const second = await getStatus(base);
+    assert.equal(second.status, 200);
+    assert.equal(fetched.length, 1);
+  });
+});
+
+test("a quote tweet carries the quoted author and text, and borrows its media when the outer tweet has none", async () => {
+  const quoted = { id_str: "9", text: "Flight 5 &lt;test&gt; https://t.co/q", user: { screen_name: "SpaceX", name: "SpaceX" }, mediaDetails: [videoDetail] };
+  const { deps } = xDeps(tweetJson({ text: "outer https://t.co/link", quoted_tweet: quoted }));
+  await withServer(deps, async (base) => {
+    const status = await (await getStatus(base)).json();
+    assert.equal(status.content, "<p>outer</p><p>Quoting SpaceX (@SpaceX):<br>Flight 5 &lt;test&gt;</p>");
+    assert.deepEqual(status.media_attachments.map((a) => a.url), ["https://video.twimg.com/v.mp4"]);
+  });
+  const own = xDeps(tweetJson({ mediaDetails: [photoDetail], quoted_tweet: { __typename: "TweetWithVisibilityResults", tweet: { __typename: "Tweet", ...quoted } } }));
+  await withServer(own.deps, async (base) => {
+    const status = await (await getStatus(base)).json();
+    assert.match(status.content, /Quoting SpaceX \(@SpaceX\)/);
+    assert.deepEqual(status.media_attachments.map((a) => a.url), ["https://pbs.twimg.com/p.jpg"]);
+  });
+});
+
+test("a tweet wrapped in visibility results still maps to a status", async () => {
+  const { deps } = xDeps({ __typename: "TweetWithVisibilityResults", tweet: tweetJson() });
+  await withServer(deps, async (base) => {
+    assert.equal((await (await getStatus(base)).json()).account.username, "someone");
+  });
+});
+
+const storedXLink = {
+  loadLink: async () => ({
+    fullURL: X_POST,
+    embed: { platform: "x", title: "Some One (@someone)", description: "stored text", image: "https://pbs.twimg.com/t.jpg", video: { url: "https://video.twimg.com/v.mp4", width: 640, height: 360 } },
+    embedExpiresAt: 1_800_000_600,
+  }),
+};
+
+test("deleted, protected or unreachable tweets fall back to the stored card, never a 5xx", async () => {
+  const failures = [
+    () => new Response("", { status: 404 }),
+    () => new Response(JSON.stringify({ __typename: "TweetTombstone", tombstone: { text: { text: "deleted" } } }), { status: 200 }),
+    () => new Response("not json", { status: 200 }),
+    () => new Response("", { status: 503 }),
+    () => {
+      throw new Error("network");
+    },
+  ];
+  for (const body of failures) {
+    const { deps } = xDeps(body, storedXLink);
+    await withServer(deps, async (base) => {
+      const res = await getStatus(base);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("cache-control"), "public, max-age=60");
+      const status = await res.json();
+      assert.equal(status.content, "<p>stored text</p>");
+      assert.equal(status.account.username, "someone");
+      assert.deepEqual(status.media_attachments.map((a) => [a.type, a.url, a.preview_url]), [["video", "https://video.twimg.com/v.mp4", "https://pbs.twimg.com/t.jpg"]]);
+    });
+  }
+  const capped = xDeps(tweetJson(), { ...storedXLink, consumeFetchBudget: async () => false });
+  await withServer(capped.deps, async (base) => {
+    assert.equal((await getStatus(base)).status, 200);
+    assert.deepEqual(capped.fetched, []);
+  });
+});
+
+test("with no stored card or a failing store the status route answers 404, not 5xx", async () => {
+  const bare = xDeps(() => new Response("", { status: 404 }), { loadLink: async () => ({ fullURL: X_POST }) });
+  await withServer(bare.deps, async (base) => {
+    assert.equal((await getStatus(base)).status, 404);
+  });
+  const broken = xDeps(tweetJson(), {
+    loadLink: async () => {
+      throw new Error("dynamo down");
+    },
+  });
+  await withServer(broken.deps, async (base) => {
+    assert.equal((await getStatus(base)).status, 404);
+  });
+});
+
+test("an X post whose syndication fails sends Discordbot to the post rather than an error", async () => {
+  const { deps } = makeDeps({ loadLink: async () => ({ fullURL: X_POST }), fetch: async () => new Response("", { status: 404 }) });
+  await withServer(deps, async (base) => {
+    const res = await get(base, "Discordbot/2.0");
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), X_POST);
+  });
+});
+
+test("crawlers other than Discordbot get the X card page without the activity link", async () => {
+  const { deps } = makeDeps(xLink);
+  await withServer(deps, async (base) => {
+    const res = await get(base, "Slackbot-LinkExpanding 1.0");
+    assert.equal(res.status, 200);
+    assert.doesNotMatch(await res.text(), /activity\+json/);
   });
 });

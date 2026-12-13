@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Request, Response, Router } from "express";
 import { recordClick } from "../shortUrls";
 import { isValidCode } from "../code";
 import { asyncHandler } from "../asyncHandler";
@@ -6,9 +6,13 @@ import { resolveCrawlerResponse, resolveVisitorTarget } from "../embed/resolveCr
 import { liveEmbedDeps } from "../embed/liveDeps";
 import { CrawlerResponse, EmbedDeps } from "../embed/types";
 import { parsePost } from "../embed/parsePost";
-import { activityLink, fetchXStatus } from "../embed/xStatus";
+import { activityLink, fetchXStatus, statusFromEmbed, XStatus } from "../embed/xStatus";
 
 const SITE_URL = process.env.SITE_URL || "https://www.mattlau.dev";
+const PUBLIC_HOST = new URL(SITE_URL).host;
+const STATUS_CACHE_SECONDS = 600;
+const FALLBACK_CACHE_SECONDS = 60;
+const STATUS_CACHE_ENTRIES = 100;
 
 const CRAWLER_UA =
   /discordbot|twitterbot|facebookexternalhit|facebot|slackbot|telegrambot|whatsapp|linkedinbot|embedly|skypeuripreview|redditbot|applebot|googlebot|bingbot/i;
@@ -51,8 +55,8 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
             res.redirect(302, discordRedirect);
             return;
           }
-          const xPost = crawlerResponse.platform === "x" && isDiscordbot(userAgent) ? parsePost(crawlerResponse.fullURL) : undefined;
-          const html = xPost ? crawlerResponse.html.replace("</head>", `${activityLink(req.get("host") ?? "", xPost.id)}\n</head>`) : crawlerResponse.html;
+          const xCard = crawlerResponse.platform === "x" && isDiscordbot(userAgent);
+          const html = xCard ? crawlerResponse.html.replace("</head>", `${activityLink(PUBLIC_HOST, shortenedURL)}\n</head>`) : crawlerResponse.html;
           res.status(200).type("html").send(html);
           return;
         }
@@ -66,26 +70,61 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
     })
   );
 
-  router.get(
-    "/api/v1/statuses/:id",
-    asyncHandler(async (req, res) => {
-      res.set("Cache-Control", "no-store");
-      if (!(await embedDeps.consumeFetchBudget(embedDeps.nowMs()))) {
-        res.sendStatus(503);
+  const statusCache = new Map<string, { status: XStatus; expiresAtMs: number }>();
+
+  const rememberStatus = (tweetId: string, status: XStatus, nowMs: number) => {
+    if (statusCache.size >= STATUS_CACHE_ENTRIES) statusCache.delete(statusCache.keys().next().value as string);
+    statusCache.set(tweetId, { status, expiresAtMs: nowMs + STATUS_CACHE_SECONDS * 1000 });
+  };
+
+  const sendJson = (res: Response, status: XStatus, maxAgeSeconds: number) => {
+    res.set("Cache-Control", `public, max-age=${maxAgeSeconds}`);
+    res.status(200).json(status);
+  };
+
+  const notFound = (res: Response) => {
+    res.set("Cache-Control", `public, max-age=${FALLBACK_CACHE_SECONDS}`);
+    res.sendStatus(404);
+  };
+
+  const freshStatus = async (code: string, tweetId: string, nowMs: number) => {
+    const cached = statusCache.get(`${code}:${tweetId}`);
+    if (cached && cached.expiresAtMs > nowMs) return cached.status;
+    if (!(await embedDeps.consumeFetchBudget(nowMs))) return undefined;
+    const status = await fetchXStatus(code, tweetId, {
+      fetch: embedDeps.fetch,
+      timeoutMs: embedDeps.timeoutMs,
+      headers: { Accept: "application/json" },
+    });
+    if (status) rememberStatus(`${code}:${tweetId}`, status, nowMs);
+    return status;
+  };
+
+  const xStatusRoute = async (req: Request, res: Response) => {
+    const code = String(req.params.code);
+    try {
+      const link = isValidCode(code) ? await embedDeps.loadLink(code, { consistent: false }) : undefined;
+      const post = link?.fullURL ? parsePost(link.fullURL) : undefined;
+      if (!link?.fullURL || post?.platform !== "x") {
+        notFound(res);
         return;
       }
-      const status = await fetchXStatus(req.params.id, {
-        fetch: embedDeps.fetch,
-        timeoutMs: embedDeps.timeoutMs,
-        headers: { Accept: "application/json" },
-      }).catch(() => undefined);
-      if (!status) {
-        res.sendStatus(404);
+      const status = await freshStatus(code, post.id, embedDeps.nowMs()).catch(() => undefined);
+      if (status) {
+        sendJson(res, status, STATUS_CACHE_SECONDS);
         return;
       }
-      res.status(200).json(status);
-    })
-  );
+      if (link.embed) {
+        sendJson(res, statusFromEmbed(code, link.embed, link.fullURL), FALLBACK_CACHE_SECONDS);
+        return;
+      }
+      notFound(res);
+    } catch (_) {
+      if (!res.headersSent) notFound(res);
+    }
+  };
+
+  router.get(["/api/v1/statuses/:code", "/v1/statuses/:code"], xStatusRoute);
 
   return router;
 };

@@ -2,10 +2,14 @@ import { escapeHtml, decodeEntities } from "./escapeHtml";
 import { fetchLimitedText, LimitedFetchOptions } from "./fetchLimited";
 import { acceptMediaUrl } from "./mediaUrl";
 import { syndicationToken } from "./x";
+import { EmbedData } from "./types";
 
 const X_MEDIA_HOSTS = ["twimg.com"];
 const TWEET_ID = /^[0-9]{1,20}$/;
 const TRAILING_SHORT_LINKS = /(?:\s*https:\/\/t\.co\/[A-Za-z0-9]+)+\s*$/;
+const AUTHOR_TITLE = /^(.*) \(@([A-Za-z0-9_]{1,15})\)$/;
+const FALLBACK_WIDTH = 1280;
+const FALLBACK_HEIGHT = 720;
 
 interface Variant {
   content_type?: unknown;
@@ -20,6 +24,51 @@ interface MediaDetail {
   video_info?: { variants?: unknown };
 }
 
+interface TweetUser {
+  screen_name: string;
+  name?: unknown;
+  id_str?: unknown;
+  profile_image_url_https?: unknown;
+}
+
+interface Tweet {
+  __typename?: "Tweet";
+  text: string;
+  user: TweetUser;
+  id_str?: unknown;
+  lang?: unknown;
+  created_at?: unknown;
+  mediaDetails?: unknown;
+  quoted_tweet?: unknown;
+}
+
+interface Author {
+  username: string;
+  displayName: string;
+  id: string;
+  avatar: string | null;
+}
+
+interface Attachment {
+  id: string;
+  type: "image" | "video" | "gifv";
+  url: string;
+  preview_url: string | null;
+  remote_url: null;
+  preview_remote_url: null;
+  text_url: null;
+  description: null;
+  meta: { original: { width: number; height: number; size: string; aspect: number } };
+}
+
+const asTweet = (value: unknown): Tweet | undefined => {
+  const candidate = (value as { __typename?: unknown })?.__typename === "TweetWithVisibilityResults" ? (value as { tweet?: unknown }).tweet : value;
+  const tweet = candidate as Partial<Tweet> | undefined;
+  const typename = (tweet as { __typename?: unknown } | undefined)?.__typename;
+  if ((typename !== undefined && typename !== "Tweet") || typeof tweet?.text !== "string" || typeof tweet.user?.screen_name !== "string") return undefined;
+  return tweet as Tweet;
+};
+
 const bestMp4Url = (variants: unknown) => {
   if (!Array.isArray(variants)) return undefined;
   const best = (variants as Variant[])
@@ -28,83 +77,134 @@ const bestMp4Url = (variants: unknown) => {
   return best ? acceptMediaUrl(best.url, X_MEDIA_HOSTS) : undefined;
 };
 
-const sizeMeta = (media: MediaDetail) => {
-  const width = Number(media.original_info?.width) || 1280;
-  const height = Number(media.original_info?.height) || 720;
-  return { original: { width, height, size: `${width}x${height}`, aspect: width / height } };
-};
+const sizeMeta = (width: number, height: number) => ({ original: { width, height, size: `${width}x${height}`, aspect: width / height } });
 
-const attachment = (media: MediaDetail, index: number, tweetId: string) => {
+const makeAttachment = (id: string, type: Attachment["type"], url: string, preview: string | undefined, width: number, height: number): Attachment => ({
+  id,
+  type,
+  url,
+  preview_url: preview ?? null,
+  remote_url: null,
+  preview_remote_url: null,
+  text_url: null,
+  description: null,
+  meta: sizeMeta(width, height),
+});
+
+const tweetAttachment = (media: MediaDetail, id: string): Attachment | undefined => {
   const preview = acceptMediaUrl(media.media_url_https, X_MEDIA_HOSTS);
-  const base = { id: `${tweetId}${index}`, remote_url: null, preview_remote_url: null, text_url: null, description: null, meta: sizeMeta(media) };
+  const width = Number(media.original_info?.width) || FALLBACK_WIDTH;
+  const height = Number(media.original_info?.height) || FALLBACK_HEIGHT;
   if (media.type === "video" || media.type === "animated_gif") {
     const url = bestMp4Url(media.video_info?.variants);
-    if (!url) return undefined;
-    return { ...base, type: media.type === "animated_gif" ? "gifv" : "video", url, preview_url: preview ?? null };
+    return url ? makeAttachment(id, media.type === "animated_gif" ? "gifv" : "video", url, preview, width, height) : undefined;
   }
-  return preview ? { ...base, type: "image", url: preview, preview_url: preview } : undefined;
+  return preview ? makeAttachment(id, "image", preview, preview, width, height) : undefined;
 };
 
-const contentHtml = (text: string) =>
-  `<p>${escapeHtml(decodeEntities(text).replace(TRAILING_SHORT_LINKS, "")).replace(/\n/g, "<br>")}</p>`;
+const tweetAttachments = (tweet: Tweet, idPrefix: string) => {
+  const details: MediaDetail[] = Array.isArray(tweet.mediaDetails) ? tweet.mediaDetails : [];
+  return details.map((m, i) => tweetAttachment(m, `${idPrefix}${i}`)).filter((a): a is Attachment => a !== undefined);
+};
 
-export const parseTweetStatus = (json: string, tweetId: string) => {
+const tweetAuthor = (user: TweetUser): Author => ({
+  username: user.screen_name,
+  displayName: typeof user.name === "string" && user.name ? user.name : user.screen_name,
+  id: typeof user.id_str === "string" ? user.id_str : user.screen_name,
+  avatar: acceptMediaUrl(user.profile_image_url_https, X_MEDIA_HOSTS) ?? null,
+});
+
+const cleanText = (text: string) => decodeEntities(text).replace(TRAILING_SHORT_LINKS, "");
+
+const htmlLines = (text: string) => escapeHtml(text).replace(/\n/g, "<br>");
+
+const quoteHtml = (quoted: Tweet) => {
+  const author = tweetAuthor(quoted.user);
+  return `<p>Quoting ${escapeHtml(`${author.displayName} (@${author.username})`)}:<br>${htmlLines(cleanText(quoted.text))}</p>`;
+};
+
+const isoDate = (value: unknown) => {
+  const date = new Date(typeof value === "string" ? value : 0);
+  return Number.isNaN(date.getTime()) ? new Date(0).toISOString() : date.toISOString();
+};
+
+const buildStatus = (id: string, url: string, author: Author, content: string, media: Attachment[], createdAt: string, language: string | null) => ({
+  id,
+  url,
+  uri: url,
+  created_at: createdAt,
+  edited_at: null,
+  reblog: null,
+  in_reply_to_id: null,
+  in_reply_to_account_id: null,
+  language,
+  content,
+  spoiler_text: "",
+  sensitive: false,
+  visibility: "public",
+  media_attachments: media,
+  account: {
+    id: author.id,
+    display_name: author.displayName,
+    username: author.username,
+    acct: author.username,
+    url: `https://x.com/${author.username}`,
+    uri: `https://x.com/${author.username}`,
+    avatar: author.avatar,
+    avatar_static: author.avatar,
+    locked: false,
+    bot: false,
+    group: false,
+    emojis: [],
+    fields: [],
+  },
+  mentions: [],
+  tags: [],
+  emojis: [],
+  card: null,
+  poll: null,
+});
+
+export type XStatus = ReturnType<typeof buildStatus>;
+
+export const parseTweetStatus = (json: string, statusId: string): XStatus | undefined => {
   try {
-    const tweet = JSON.parse(json);
-    const user = tweet?.user;
-    if (tweet?.__typename !== "Tweet" || typeof user?.screen_name !== "string" || typeof tweet.text !== "string") return undefined;
-    const url = `https://x.com/${user.screen_name}/status/${tweetId}`;
-    const details: MediaDetail[] = Array.isArray(tweet.mediaDetails) ? tweet.mediaDetails : [];
-    const avatar = acceptMediaUrl(user.profile_image_url_https, X_MEDIA_HOSTS);
-    const createdAt = new Date(tweet.created_at);
-    return {
-      id: tweetId,
-      url,
-      uri: url,
-      created_at: Number.isNaN(createdAt.getTime()) ? new Date(0).toISOString() : createdAt.toISOString(),
-      edited_at: null,
-      reblog: null,
-      in_reply_to_id: null,
-      in_reply_to_account_id: null,
-      language: typeof tweet.lang === "string" ? tweet.lang : null,
-      content: contentHtml(tweet.text),
-      spoiler_text: "",
-      visibility: "public",
-      media_attachments: details.map((m, i) => attachment(m, i, tweetId)).filter((a) => a !== undefined),
-      account: {
-        id: typeof user.id_str === "string" ? user.id_str : user.screen_name,
-        display_name: typeof user.name === "string" && user.name ? user.name : user.screen_name,
-        username: user.screen_name,
-        acct: user.screen_name,
-        url: `https://x.com/${user.screen_name}`,
-        uri: `https://x.com/${user.screen_name}`,
-        avatar: avatar ?? null,
-        avatar_static: avatar ?? null,
-        locked: false,
-        bot: false,
-        group: false,
-        emojis: [],
-        fields: [],
-      },
-      mentions: [],
-      tags: [],
-      emojis: [],
-      card: null,
-      poll: null,
-    };
+    const tweet = asTweet(JSON.parse(json));
+    if (!tweet) return undefined;
+    const author = tweetAuthor(tweet.user);
+    const tweetId = typeof tweet.id_str === "string" ? tweet.id_str : statusId;
+    const quoted = asTweet(tweet.quoted_tweet);
+    const own = tweetAttachments(tweet, statusId);
+    const media = own.length || !quoted ? own : tweetAttachments(quoted, `${statusId}q`);
+    const content = `<p>${htmlLines(cleanText(tweet.text))}</p>${quoted ? quoteHtml(quoted) : ""}`;
+    const language = typeof tweet.lang === "string" ? tweet.lang : null;
+    return buildStatus(statusId, `https://x.com/${author.username}/status/${tweetId}`, author, content, media, isoDate(tweet.created_at), language);
   } catch (_) {
     return undefined;
   }
 };
 
-export const fetchXStatus = async (tweetId: string, options: LimitedFetchOptions) => {
+export const statusFromEmbed = (statusId: string, embed: EmbedData, fullURL: string): XStatus => {
+  const match = AUTHOR_TITLE.exec(embed.title);
+  const author: Author = match
+    ? { username: match[2], displayName: match[1] || match[2], id: match[2], avatar: null }
+    : { username: "x", displayName: embed.title || "X", id: "x", avatar: null };
+  const media = embed.video
+    ? [makeAttachment(`${statusId}0`, "video", embed.video.url, embed.image, embed.video.width, embed.video.height)]
+    : embed.image
+      ? [makeAttachment(`${statusId}0`, "image", embed.image, embed.image, FALLBACK_WIDTH, FALLBACK_HEIGHT)]
+      : [];
+  return buildStatus(statusId, fullURL, author, `<p>${htmlLines(embed.description)}</p>`, media, new Date(0).toISOString(), null);
+};
+
+export const fetchXStatus = async (statusId: string, tweetId: string, options: LimitedFetchOptions) => {
   if (!TWEET_ID.test(tweetId)) return undefined;
   const json = await fetchLimitedText(
     `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${syndicationToken(tweetId)}`,
     options
   );
-  return json ? parseTweetStatus(json, tweetId) : undefined;
+  return json ? parseTweetStatus(json, statusId) : undefined;
 };
 
-export const activityLink = (host: string, tweetId: string) =>
-  `<link href="https://${escapeHtml(host)}/users/x/statuses/${escapeHtml(tweetId)}" rel="alternate" type="application/activity+json">`;
+export const activityLink = (host: string, statusId: string) =>
+  `<link href="https://${escapeHtml(host)}/users/x/statuses/${escapeHtml(statusId)}" rel="alternate" type="application/activity+json">`;
