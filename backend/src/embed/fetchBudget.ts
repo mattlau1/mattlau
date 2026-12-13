@@ -7,6 +7,8 @@ const KEEP_COUNTER_DAYS = 2;
 
 export const DAILY_WAIT_CAP = 600;
 
+export const DAILY_X_STATUS_CAP = 300;
+
 const dayKey = (prefix: string, nowMs: number) => `${prefix}#${new Date(nowMs).toISOString().slice(0, 10)}`;
 
 export const budgetKey = (nowMs: number) => dayKey("embed-fetch", nowMs);
@@ -48,3 +50,5 @@ export const createDailyBudget = (prefix: string, cap: number) => async (nowMs: 
 export const consumeFetchBudget = createDailyBudget("embed-fetch", DAILY_FETCH_CAP);
 
 export const consumeWaitBudget = createDailyBudget("pending-wait", DAILY_WAIT_CAP);
+
+export const consumeStatusBudget = createDailyBudget("x-status", DAILY_X_STATUS_CAP);
