@@ -52,9 +52,18 @@ export const firstObservation = (load: LoadLink, code: string): Promise<Observat
     (e) => ({ row: undefined, throttled: isThrottle(e) })
   );
 
+const completeness = (row: LinkRow | undefined) => {
+  if (!row) return 0;
+  if (row.fullURL === undefined) return row.reservedAt === undefined ? 1 : 2;
+  const mediaFields = [row.videoUrl, row.imageUrl, row.embed].filter((field) => field !== undefined).length;
+  return 10 + mediaFields + (row.mediaPendingUntil === undefined ? 1 : 0);
+};
+
+export const isStalerThan = (candidate: LinkRow | undefined, known: LinkRow | undefined) => completeness(candidate) < completeness(known);
+
 const pollObservation = (load: LoadLink, code: string, previous: Observation): Promise<Observation> =>
   load(code, { consistent: false }).then(
-    (row) => ({ row, throttled: false }),
+    (row) => (isStalerThan(row, previous.row) ? { row: previous.row, throttled: false } : { row, throttled: false }),
     () => previous
   );
 
