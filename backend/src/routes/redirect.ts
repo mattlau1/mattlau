@@ -2,7 +2,7 @@ import { Request, Response, Router } from "express";
 import { recordClick } from "../shortUrls";
 import { isValidCode } from "../code";
 import { asyncHandler } from "../asyncHandler";
-import { resolveCrawlerResponse, resolveVisitorTarget } from "../embed/resolveCrawler";
+import { resolveCrawlerResponse, resolveVisitorTarget, withStoredMedia } from "../embed/resolveCrawler";
 import { liveEmbedDeps } from "../embed/liveDeps";
 import { CrawlerResponse, EmbedDeps } from "../embed/types";
 import { parsePost } from "../embed/parsePost";
@@ -118,18 +118,23 @@ export const createRedirectRouter = (embedDeps: EmbedDeps, clicks: ClickDeps = {
     try {
       const link = isValidCode(code) ? await embedDeps.loadLink(code, { consistent: false }) : undefined;
       const post = link?.fullURL ? parsePost(link.fullURL) : undefined;
-      if (!link?.fullURL || post?.platform !== "x" || link.embed === null) {
+      if (!link?.fullURL || post?.platform !== "x") {
         notFound(res);
         return;
       }
       const nowMs = embedDeps.nowMs();
+      const fallback = withStoredMedia(link.embed, { ...link, fullURL: link.fullURL }, post, Math.floor(nowMs / 1000));
+      if (link.embed === null && !fallback) {
+        notFound(res);
+        return;
+      }
       const status = await freshStatus(code, post.id, nowMs).catch(() => undefined);
-      if (status) {
+      if (status && (!fallback?.video || status.media_attachments.some((media) => media.type === "video" || media.type === "gifv"))) {
         sendJson(res, status, STATUS_CACHE_SECONDS);
         return;
       }
-      if (link.embed) {
-        sendJson(res, statusFromEmbed(code, link.embed, link.fullURL, post.id, nowMs), FALLBACK_CACHE_SECONDS);
+      if (fallback) {
+        sendJson(res, statusFromEmbed(code, fallback, link.fullURL, post.id, nowMs), FALLBACK_CACHE_SECONDS);
         return;
       }
       notFound(res);

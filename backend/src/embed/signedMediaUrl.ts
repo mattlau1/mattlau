@@ -20,6 +20,8 @@ export interface AcceptedMediaUrl {
   expiresAt: number;
   width?: number;
   height?: number;
+  xTitle?: string;
+  xDescription?: string;
 }
 
 export type SignedMediaUrlResult = { ok: true; media: AcceptedMediaUrl } | { ok: false; reason: SignedMediaUrlRejection };
@@ -63,4 +65,15 @@ export const acceptVideoDimensions = (width: unknown, height: unknown) => {
   const w = acceptDimension(width);
   const h = acceptDimension(height);
   return w !== undefined && h !== undefined ? { width: w, height: h } : undefined;
+};
+
+export const acceptXMediaUrl = (value: unknown, kind: MediaKind, nowSeconds: number): SignedMediaUrlResult => {
+  if (typeof value !== "string") return reject("not-a-string");
+  if (value.length > MAX_SIGNED_MEDIA_URL_CHARS) return reject("too-long");
+  let url: URL;
+  try { url = new URL(value); } catch (_) { return reject("invalid-url"); }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return reject("not-https");
+  const allowed = kind === "video" ? url.hostname === "video.twimg.com" && url.pathname.endsWith(".mp4") : url.hostname === "pbs.twimg.com";
+  if (!allowed) return reject("host-not-allowed");
+  return { ok: true, media: { url: url.toString(), expiresAt: nowSeconds + MAX_EXPIRY_HORIZON_SECONDS } };
 };

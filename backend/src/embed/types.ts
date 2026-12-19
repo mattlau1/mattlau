@@ -29,6 +29,8 @@ export interface LinkRecord {
   videoUrl?: string;
   videoWidth?: number;
   videoHeight?: number;
+  xTitle?: string;
+  xDescription?: string;
   imageUrl?: string;
   embed?: StoredEmbed;
   embedExpiresAt?: number;
