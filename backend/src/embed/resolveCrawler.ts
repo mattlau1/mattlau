@@ -3,7 +3,7 @@ import { LimitedFetchOptions } from "./fetchLimited";
 import { parsePost } from "./parsePost";
 import { renderEmbedPage, renderYouTubePage } from "./renderPage";
 import { fetchTikTok } from "./tiktok";
-import { acceptSignedMediaUrl, acceptVideoDimensions } from "./signedMediaUrl";
+import { acceptSignedMediaUrl, acceptXMediaUrl, acceptVideoDimensions } from "./signedMediaUrl";
 import { CrawlerResponse, EmbedData, EmbedDeps, LinkRecord, PostRef, StoredEmbed } from "./types";
 import { firstObservation, isAwaitingBinding, isAwaitingMedia, LIVE_WAIT_TIMING, mustWait, realSleep, WaitClock, waitWhile } from "../pendingLink";
 import { fetchX } from "./x";
@@ -30,11 +30,12 @@ const FALLBACK_VIDEO_HEIGHT = 1280;
 
 export const BOT_MEDIA_ONLY_TITLE = "Instagram";
 
-const withStoredMedia = (embed: StoredEmbed | undefined, link: LinkRecord, post: PostRef, nowSeconds: number): StoredEmbed | undefined => {
-  if (post.platform !== "instagram") return embed;
-  const base: EmbedData = embed ?? { platform: "instagram", title: BOT_MEDIA_ONLY_TITLE, description: "" };
-  const image = !base.image && link.imageUrl !== undefined ? acceptSignedMediaUrl(link.imageUrl, nowSeconds) : undefined;
-  const video = !base.video && link.videoUrl !== undefined ? acceptSignedMediaUrl(link.videoUrl, nowSeconds) : undefined;
+export const withStoredMedia = (embed: StoredEmbed | undefined, link: LinkRecord, post: PostRef, nowSeconds: number): StoredEmbed | undefined => {
+  if (post.platform !== "instagram" && post.platform !== "x") return embed;
+  const base: EmbedData = embed ?? { platform: post.platform, title: post.platform === "x" ? link.xTitle ?? "X" : BOT_MEDIA_ONLY_TITLE, description: post.platform === "x" ? link.xDescription ?? "" : "" };
+  const accept = post.platform === "x" ? acceptXMediaUrl : (value: unknown, _kind: "video" | "image", now: number) => acceptSignedMediaUrl(value, now);
+  const image = !base.image && link.imageUrl !== undefined ? accept(link.imageUrl, "image", nowSeconds) : undefined;
+  const video = !base.video && link.videoUrl !== undefined ? accept(link.videoUrl, "video", nowSeconds) : undefined;
   if (!image?.ok && !video?.ok) return embed;
   const merged: EmbedData = { ...base };
   if (image?.ok) merged.image = image.media.url;

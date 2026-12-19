@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { CanonicalResult } from "./canonicalUrl";
 import { parsePost } from "./embed/parsePost";
-import { acceptSignedMediaUrl, acceptVideoDimensions, AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
+import { acceptSignedMediaUrl, acceptXMediaUrl, acceptVideoDimensions, AcceptedMediaUrl, MediaKind, RequestedMedia } from "./embed/signedMediaUrl";
 import { isValidCode } from "./code";
 import { bindReservedCode, BindStore } from "./reservations";
 
@@ -54,16 +54,23 @@ const requestedMedia = (req: Request, res: Response, fullURL: string, deps: Shor
   if (res.locals.botAuthenticated !== true) return media;
   const given = MEDIA_FIELDS.filter(([, field]) => req.body[field] !== undefined);
   if (given.length === 0) return media;
-  if (parsePost(fullURL)?.platform !== "instagram") {
+  const platform = parsePost(fullURL)?.platform;
+  if (platform !== "instagram" && platform !== "x") {
     for (const [, field] of given) console.warn("media url ignored", field, "not-instagram");
     return media;
   }
   const now = deps.nowSeconds?.() ?? Math.floor(Date.now() / 1000);
   for (const [kind, field] of given) {
-    const result = acceptSignedMediaUrl(req.body[field], now);
+    const result = platform === "x" ? acceptXMediaUrl(req.body[field], kind, now) : acceptSignedMediaUrl(req.body[field], now);
     if (result.ok) {
       media[kind] = result.media;
-      if (kind === "video") Object.assign(result.media, acceptVideoDimensions(req.body.videoWidth, req.body.videoHeight));
+      if (kind === "video") {
+        Object.assign(result.media, acceptVideoDimensions(req.body.videoWidth, req.body.videoHeight));
+        if (platform === "x") {
+          if (typeof req.body.xTitle === "string" && req.body.xTitle.length <= 120) result.media.xTitle = req.body.xTitle;
+          if (typeof req.body.xDescription === "string" && req.body.xDescription.length <= 280) result.media.xDescription = req.body.xDescription;
+        }
+      }
     }
     else console.warn("media url ignored", field, result.reason);
   }
@@ -102,7 +109,8 @@ export const shortenHandler = (deps: ShortenDeps) => async (req: Request, res: R
       res.sendStatus(501);
       return;
     }
-    const mediaPending = reserved.mediaPending && parsePost(fullURL)?.platform === "instagram";
+    const platform = parsePost(fullURL)?.platform;
+    const mediaPending = reserved.mediaPending && (platform === "instagram" || platform === "x");
     const nowMs = deps.nowMs?.() ?? Date.now();
     const outcome = await bindReservedCode(deps.bindStore, reserved.code, fullURL, media, mediaPending, nowMs);
     if (!outcome.bound) {

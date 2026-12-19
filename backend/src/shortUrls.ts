@@ -39,6 +39,8 @@ export const createShortUrl = async (code: string, fullURL: string, media?: Requ
           videoExpiresAt: media?.video?.expiresAt,
           videoWidth: media?.video?.width,
           videoHeight: media?.video?.height,
+          xTitle: media?.video?.xTitle,
+          xDescription: media?.video?.xDescription,
           imageUrl: media?.image?.url,
           imageExpiresAt: media?.image?.expiresAt,
         },
@@ -67,6 +69,14 @@ export const saveMediaUrl = async (code: string, kind: MediaKind, media: Accepte
       values[":height"] = media.height;
     } else {
       removes.push("#width", "#height");
+    }
+  }
+  if (kind === "video") {
+    for (const field of ["xTitle", "xDescription"] as const) {
+      if (media[field] === undefined) continue;
+      sets.push(`#${field} = :${field}`);
+      names[`#${field}`] = field;
+      values[`:${field}`] = media[field];
     }
   }
   try {
@@ -127,7 +137,7 @@ export const getLinkForCrawler = async (code: string, options: ReadOptions = { c
       TableName: table(),
       Key: { code },
       ProjectionExpression:
-        "fullURL, embed, embedExpiresAt, videoUrl, videoWidth, videoHeight, imageUrl, reservedAt, reservationExpiresAt, mediaPendingUntil",
+        "fullURL, embed, embedExpiresAt, videoUrl, videoWidth, videoHeight, xTitle, xDescription, imageUrl, reservedAt, reservationExpiresAt, mediaPendingUntil",
       ConsistentRead: options.consistent,
     })
   );

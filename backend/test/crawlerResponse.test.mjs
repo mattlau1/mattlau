@@ -275,3 +275,12 @@ test("a stale poll without fullURL never replaces the newer observation and the 
   assert.notEqual(response.pending, true);
   assert.match(response.html, /og:video/);
 });
+
+test("X video metadata rescues a cached syndication failure", async () => {
+  const videoUrl = "https://video.twimg.com/ext_tw_video/123/pu/vid/720x1000/clip.mp4";
+  const { deps } = makeDeps({ loadLink: async () => ({ fullURL: "https://x.com/i/status/2133903395224424572", embed: null, embedExpiresAt: 1_800_000_100, videoUrl, videoWidth: 720, videoHeight: 1000 }) });
+  const response = await resolveCrawlerResponse("abc", deps);
+  assert.equal(response.kind, "html");
+  assert.match(response.html, /og:video:width" content="720"/);
+  assert.equal(response.mediaUrl, videoUrl);
+});

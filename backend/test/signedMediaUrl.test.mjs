@@ -183,7 +183,7 @@ test("a videoUrl on a non-Instagram source is ignored", async () => {
     await withShorten(deps, async (post) => {
       assert.equal((await post({ fullURL: "https://x.com/i/status/20", videoUrl: videoUrl() })).status, 200);
     });
-    assert.deepEqual(warnings, [["media url ignored", "videoUrl", "not-instagram"]]);
+    assert.deepEqual(warnings, [["media url ignored", "videoUrl", "host-not-allowed"]]);
   });
   assert.deepEqual(rows.get("code0").media ?? {}, {});
 });
@@ -395,7 +395,7 @@ test("imageUrl is ignored for non-Instagram sources and unauthenticated requests
       await post({ fullURL: "https://x.com/i/status/20", imageUrl: imageUrl() });
       await post({ fullURL: POST, imageUrl: imageUrl() }, false);
     });
-    assert.deepEqual(warnings, [["media url ignored", "imageUrl", "not-instagram"]]);
+    assert.deepEqual(warnings, [["media url ignored", "imageUrl", "host-not-allowed"]]);
   });
   assert.deepEqual(rows.get("code0").media ?? {}, {});
   assert.deepEqual(rows.get("code1").media ?? {}, {});
@@ -577,4 +577,22 @@ test("stored dimensions size the stored video and fall back to 720x1280 when abs
     assert.match(html, /og:video:width" content="720"/);
     assert.match(html, /og:video:height" content="1280"/);
   }
+});
+
+test("only authenticated X posts accept direct twimg MP4 and thumbnail URLs", async () => {
+  const { rows, deps } = memoryStore();
+  const direct = "https://video.twimg.com/ext_tw_video/123/pu/vid/720x1000/clip.mp4";
+  const thumb = "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/clip.jpg";
+  await withShorten(deps, async (post) => {
+    await post({ fullURL: "https://x.com/i/status/20", videoUrl: direct, imageUrl: thumb, videoWidth: 720, videoHeight: 1000, xTitle: "Suraj (@surajdobar)", xDescription: "☠️" });
+    await post({ fullURL: "https://x.com/i/status/21", videoUrl: direct }, false);
+    await post({ fullURL: "https://x.com/i/status/22", videoUrl: direct.replace("video.twimg.com", "video.twimg.com.evil.test") });
+    await post({ fullURL: POST, videoUrl: direct });
+  });
+  assert.equal(rows.get("code0").media.video.url, direct);
+  assert.equal(rows.get("code0").media.image.url, thumb);
+  assert.equal(rows.get("code0").media.video.width, 720);
+  assert.equal(rows.get("code0").media.video.xTitle, "Suraj (@surajdobar)");
+  assert.equal(rows.get("code0").media.video.xDescription, "☠️");
+  for (const code of ["code1", "code2", "code3"]) assert.deepEqual(rows.get(code).media ?? {}, {});
 });
