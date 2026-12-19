@@ -417,17 +417,23 @@ test("crawlers other than Discordbot get the X card page without the activity li
 
 test("Discord gets a video attachment when X syndication and its cached card have failed", async () => {
   const videoUrl = "https://video.twimg.com/ext_tw_video/123/pu/vid/720x1000/clip.mp4";
-  const { deps } = xDeps(() => new Response("", { status: 403 }), { loadLink: async () => ({ fullURL: X_POST, embed: null, embedExpiresAt: 1_800_000_600, videoUrl, videoWidth: 720, videoHeight: 1000, xTitle: "Suraj (@surajdobar)", xDescription: "☠️" }) });
-  await withServer(deps, async (base) => {
-    const card = await get(base, "Discordbot/2.0");
-    assert.equal(card.status, 200);
-    assert.match(await card.text(), /activity\+json/);
-    const res = await getStatus(base);
-    assert.equal(res.status, 200);
-    const status = await res.json();
-    assert.equal(status.account.display_name, "Suraj");
-    assert.equal(status.account.username, "surajdobar");
-    assert.equal(status.content, "<p>☠️</p>");
-    assert.deepEqual(status.media_attachments.map((a) => [a.type, a.url, a.meta.original.width, a.meta.original.height]), [["video", videoUrl, 720, 1000]]);
-  });
+  const imageUrl = "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/clip.jpg";
+  const fullURL = "https://x.com/i/status/2133903395224424572";
+  for (const embed of [null, { platform: "x", title: "Suraj (@surajdobar)", description: "☠️", image: imageUrl }]) {
+    const { deps } = xDeps(() => new Response("", { status: 403 }), { loadLink: async () => ({ fullURL, embed, embedExpiresAt: 1_800_000_600, videoUrl, imageUrl, videoWidth: 720, videoHeight: 1000, xTitle: "Suraj (@surajdobar)", xDescription: "☠️" }) });
+    await withServer(deps, async (base) => {
+      const card = await get(base, "Discordbot/2.0");
+      assert.equal(card.status, 200);
+      const html = await card.text();
+      assert.match(html, /activity\+json/);
+      assert.match(html, /og:video" content="https:\/\/video\.twimg\.com/);
+      const res = await getStatus(base);
+      assert.equal(res.status, 200);
+      const status = await res.json();
+      assert.equal(status.account.display_name, "Suraj");
+      assert.equal(status.account.username, "surajdobar");
+      assert.equal(status.content, "<p>☠️</p>");
+      assert.deepEqual(status.media_attachments.map((a) => [a.type, a.url, a.meta.original.width, a.meta.original.height]), [["video", videoUrl, 720, 1000]]);
+    });
+  }
 });
